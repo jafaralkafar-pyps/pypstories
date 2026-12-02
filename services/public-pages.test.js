@@ -283,7 +283,7 @@ async function main() {
     assert.ok(/cookies to serve ads based on/i.test(privacy.body));
     assert.ok(privacy.body.includes('December 2, 2026'));
     assert.ok(/httpOnly session cookie/i.test(privacy.body));
-    assert.ok(/count that view once/i.test(privacy.body));
+    assert.ok(/count\s+that view once/i.test(privacy.body));
     assertAds(privacy.body, 'privacy');
     assertFooter(privacy.body, 'privacy');
     assertNoTrademark(privacy.body, 'privacy');
