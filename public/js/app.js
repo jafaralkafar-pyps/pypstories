@@ -937,9 +937,29 @@
       const loginEmail = document.getElementById('login-email');
       if (loginEmail) loginEmail.value = email;
       showCheckInbox(email);
+      if (data.email_sent === false) {
+        showInboxSendFailure(data.message || 'Account created, but we could not send the verification email. Use Resend, and check your spam/junk folder.');
+        return;
+      }
       armResendCooldown(60, {
         kind: 'ok',
         statusText: function (seconds) { return 'Sent. You can resend in ' + seconds + 's'; },
+      });
+    }
+
+    function showInboxSendFailure(message) {
+      if (resendCooldownTimer) {
+        clearInterval(resendCooldownTimer);
+        resendCooldownTimer = null;
+      }
+      resendButtons().forEach(function (button) {
+        if (button.dataset.idleLabel) button.textContent = button.dataset.idleLabel;
+        button.disabled = false;
+      });
+      resendStatusEls().forEach(function (statusEl) {
+        statusEl.textContent = message;
+        statusEl.classList.remove('hidden', 'text-emerald-400');
+        statusEl.classList.add('text-red-400');
       });
     }
 

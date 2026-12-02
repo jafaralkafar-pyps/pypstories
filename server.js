@@ -13,6 +13,7 @@ const offlineDownload = require('./services/offline-download');
 const { planComicDetailUpdate } = require('./services/comic-details');
 const nextComic = require('./services/next-comic');
 const { resendCooldown } = require('./services/verification-cooldown');
+const verificationMessages = require('./services/verification-messages');
 const notifications = require('./services/notifications');
 const viewCount = require('./services/view-count');
 const contactMessages = require('./services/contact-messages');
@@ -1077,22 +1078,19 @@ app.post('/api/register', authLimiter, async (req, res) => {
 
   const userId = result.lastInsertRowid;
 
-  // Send verification email
+  // Send verification email. The account still exists if this fails.
+  let emailSent = false;
   try {
     await sendVerificationEmail(email, verificationToken);
     db.prepare('UPDATE users SET verification_sent_at = ? WHERE id = ?').run(new Date().toISOString(), userId);
+    emailSent = true;
   } catch (emailErr) {
     console.error('Failed to send verification email:', emailErr);
     // Continue anyway - user can request resend
   }
 
   // Do NOT log the user in until verified
-  res.json({ 
-    success: true, 
-    message: 'Account created. Please check your email (and spam/junk folder) to verify your account.',
-    requiresVerification: true,
-    email: email.toLowerCase()
-  });
+  res.json(verificationMessages.registerResult(email, emailSent));
 });
 
 app.post('/api/login', authLimiter, (req, res) => {
