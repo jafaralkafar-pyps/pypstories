@@ -4390,6 +4390,8 @@
         const bal = await balRes.json();
         const pkgs = await pkgRes.json();
         document.getElementById('credits-balance-display').textContent = bal.balance_dollars || '0.00';
+        const bonusNote = document.getElementById('credits-bonus-note');
+        if (bonusNote) bonusNote.textContent = pkgs.rule_text || '';
         const box = document.getElementById('credits-packages');
         box.innerHTML = (pkgs.packages || []).map(p => `
           <button type="button" class="w-full text-left px-4 py-3 bg-slate-950 border border-slate-700 hover:border-blue-600 rounded-2xl text-sm flex justify-between items-center gap-2" data-pkg="${p.cents}">

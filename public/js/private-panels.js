@@ -173,7 +173,7 @@
     + '<div class="text-sm text-slate-400">1 credit = $0.01. Use credits for chapters (e.g. $0.99). Stripe fees on top-ups are absorbed by the platform.</div>'
     + '<div class="text-2xl font-semibold">Balance: $<span id="credits-balance-display">0.00</span></div>'
     + '<div id="credits-packages" class="space-y-2"></div>'
-    + '<div class="text-[11px] text-slate-500">Minimum top-up $5. Purchases over $20 include a 10% credit bonus.</div>'
+    + '<div id="credits-bonus-note" class="text-[11px] text-slate-500"></div>'
     + '</div></div></div>'
     + '<div id="auth-modal" onclick="if (event.target.id === \'auth-modal\') closeAuthModal()" class="hidden viewport-dialog bg-black/80 z-[80]">'
     + '<div onclick="event.stopImmediatePropagation()" class="viewport-dialog-panel bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-sm">'

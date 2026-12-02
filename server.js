@@ -1333,6 +1333,7 @@ app.get('/api/credits/packages', (req, res) => {
       };
     }),
     note: 'Stripe processing fees are absorbed by the platform. You receive full face value in credits (plus bonus when eligible).',
+    rule_text: credits.bonusRuleText(),
   });
 });
 

@@ -32,6 +32,42 @@ function creditsGrantedForTopup(paidCents) {
   return paid;
 }
 
+function dollarLabel(cents) {
+  const amount = Number(cents) / 100;
+  if (!Number.isFinite(amount)) return '$0';
+  return Number.isInteger(amount) ? ('$' + amount) : ('$' + amount.toFixed(2));
+}
+
+function joinLabels(labels) {
+  if (labels.length <= 1) return labels.join('');
+  if (labels.length === 2) return labels[0] + ' and ' + labels[1];
+  return labels.slice(0, -1).join(', ') + ' and ' + labels[labels.length - 1];
+}
+
+function bonusRuleText(options) {
+  const opts = options || {};
+  const min = dollarLabel(opts.minTopupCents != null ? opts.minTopupCents : CREDIT_MIN_TOPUP_CENTS);
+  const thresholdCents = opts.thresholdCents != null ? opts.thresholdCents : CREDIT_BONUS_THRESHOLD_CENTS;
+  const threshold = dollarLabel(thresholdCents);
+  const rate = Math.round(Number(opts.bonusRate != null ? opts.bonusRate : CREDIT_BONUS_RATE) * 100);
+  const packages = opts.packages || CREDIT_PACKAGES;
+  const bonus = [];
+  const plain = [];
+  packages.forEach((pkg) => {
+    const label = pkg.label || dollarLabel(pkg.cents);
+    const info = pkg.bonus_credits != null ? pkg : packageInfo(pkg.cents);
+    if (info.bonus_credits > 0) bonus.push(label);
+    else plain.push(label);
+  });
+  const bonusBit = bonus.length
+    ? (' (the ' + joinLabels(bonus) + (bonus.length === 1 ? ' package' : ' packages') + ')')
+    : '';
+  const plainBit = plain.length
+    ? (' The ' + joinLabels(plain) + (plain.length === 1 ? ' package doesn\'t.' : ' packages don\'t.'))
+    : '';
+  return 'Minimum top-up ' + min + '. Top-ups larger than ' + threshold + bonusBit + ' include a ' + rate + '% bonus.' + plainBit;
+}
+
 function packageInfo(paidCents) {
   const paid = Math.round(Number(paidCents) || 0);
   const credits = creditsGrantedForTopup(paid);
@@ -1022,6 +1058,7 @@ module.exports = {
   CREDIT_PACKAGES,
   creditsGrantedForTopup,
   packageInfo,
+  bonusRuleText,
   initCreditSchema,
   getBalance,
   getPlatformRate,
