@@ -454,6 +454,7 @@ function quarantineComic(comicId, reason) {
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 25MB per file
 const MAX_BULK_FILES = 25;
 const MAX_BULK_TOTAL_BYTES = 100 * 1024 * 1024; // 100MB per bulk request
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 const imageUpload = multer({
   storage: multer.memoryStorage(),
@@ -462,8 +463,7 @@ const imageUpload = multer({
     files: MAX_BULK_FILES
   },
   fileFilter: (req, file, cb) => {
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-    if (allowed.includes(file.mimetype)) cb(null, true);
+    if (ALLOWED_IMAGE_TYPES.includes(file.mimetype)) cb(null, true);
     else cb(new Error('Only JPEG, PNG, WebP, and GIF images allowed'));
   }
 });
@@ -1817,6 +1817,12 @@ app.get('/api/public-config', (req, res) => {
     },
     // YouTube watch/share/embed URL or bare video id — shown on Create New Story
     tutorialVideoUrl: (process.env.TUTORIAL_VIDEO_URL || '').trim(),
+    uploads: {
+      formats: ALLOWED_IMAGE_TYPES,
+      max_mb: MAX_IMAGE_BYTES / (1024 * 1024),
+      max_files: MAX_BULK_FILES,
+      max_batch_mb: MAX_BULK_TOTAL_BYTES / (1024 * 1024),
+    },
   });
 });
 

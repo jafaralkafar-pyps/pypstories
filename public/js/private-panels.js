@@ -82,7 +82,7 @@
                       class="text-xs sm:text-sm px-3 sm:px-4 py-1.5 bg-blue-600 hover:bg-blue-500 rounded-xl">+ Add Page(s)</button>
               <button type="button" onclick="openStoryBuilder()" 
                       class="text-xs sm:text-sm px-3 sm:px-4 py-1.5 bg-purple-600 hover:bg-purple-500 rounded-xl">Build Structure</button>
-              <input type="file" id="editor-cover-input" accept="image/*" class="hidden">
+              <input type="file" id="editor-cover-input" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden">
             </div>
           </div>
           <!-- Compact cover status + thumbnail (browse-card size, not full width) -->
@@ -96,6 +96,7 @@
             <div class="min-w-0 text-[11px] text-slate-500">
               <div class="text-slate-400 font-medium">Browse cover</div>
               <div id="editor-cover-status" class="mt-0.5">Shown on story cards. Click Add Cover to upload.</div>
+              <div id="editor-cover-limits" class="mt-1 text-slate-600">JPEG, PNG, WebP or GIF · up to 25 MB each</div>
               <div class="mt-1 text-slate-600">Best: landscape <span class="text-slate-400">3:2</span> (e.g. 1200×800). Full image is shown; other shapes may leave empty bars.</div>
             </div>
           </div>

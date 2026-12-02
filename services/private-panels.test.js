@@ -5,7 +5,6 @@
  */
 
 const assert = require('assert');
-const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -81,19 +80,6 @@ function isGuarded(appSrc, index) {
   return /^if\s*\(/.test(next);
 }
 
-function mainIndexBlock() {
-  const mainHtml = execFileSync('git', ['show', '2174e1d:public/index.html'], {
-    cwd: root,
-    encoding: 'utf8',
-  });
-  const lines = mainHtml.split(/\n/);
-  const start = lines.findIndex((line) => line.includes('CREATE / EDIT COMIC MODAL'));
-  const block = lines.slice(start, start + 114).join('\n');
-  assert.ok(block.includes('id="create-modal"'));
-  assert.ok(!block.includes('id="auth-modal"'));
-  return block;
-}
-
 function main() {
   const indexHtml = fs.readFileSync(indexPath, 'utf8');
   const appSrc = fs.readFileSync(appPath, 'utf8');
@@ -127,7 +113,10 @@ function main() {
     assert.ok(!idsFrom(indexHtml).has(id), 'logged-out index.html still contains #' + id);
   });
 
-  assert.ok(panelsSrc.replace(/\r\n/g, '\n').includes(mainIndexBlock()), 'create-modal HTML differs from main');
+  ['id="create-modal"', 'id="editor-section"', 'id="editor-cover-input"', 'id="editor-cover-limits"'].forEach((marker) => {
+    assert.ok(panelsSrc.includes(marker), 'private panels missing ' + marker);
+  });
+  assert.ok(!panelsSrc.includes('accept="image/*"'), 'upload inputs must list the accepted image types');
   assert.ok(panelsSrc.includes('if (root.document && root.document.body) ensurePrivatePanels();'));
 
   const createdByApp = new Set();

@@ -27,9 +27,65 @@
           };
         }
         window.__tutorialVideoUrl = (data && data.tutorialVideoUrl) || '';
+        uploadLimits = normalizeUploadLimits(data && data.uploads);
       } catch (e) {
         console.warn('[config] public-config failed', e);
       }
+    }
+
+    let uploadLimits = null;
+
+    function normalizeUploadLimits(uploads) {
+      if (window.PypUploads) return window.PypUploads.normalize(uploads);
+      return {
+        formats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+        max_mb: 25,
+        max_files: 25,
+        max_batch_mb: 100,
+      };
+    }
+
+    async function loadUploadLimits() {
+      if (uploadLimits) return uploadLimits;
+      try {
+        const res = await fetch('/api/public-config');
+        const data = await res.json();
+        uploadLimits = normalizeUploadLimits(data && data.uploads);
+      } catch (e) {
+        uploadLimits = normalizeUploadLimits(null);
+      }
+      return uploadLimits;
+    }
+
+    function showToast(message, kind) {
+      let stack = document.getElementById('pyp-toast-stack');
+      if (!stack) {
+        stack = document.createElement('div');
+        stack.id = 'pyp-toast-stack';
+        stack.setAttribute('aria-live', 'polite');
+        document.body.appendChild(stack);
+      }
+      const toast = document.createElement('div');
+      toast.className = 'pyp-toast pyp-toast-' + (kind === 'success' || kind === 'error' ? kind : 'info');
+      toast.setAttribute('role', 'status');
+      const text = document.createElement('span');
+      text.textContent = message == null ? '' : String(message);
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.setAttribute('aria-label', 'Dismiss');
+      close.textContent = '✕';
+      const remove = () => { if (toast.parentNode) toast.remove(); };
+      close.addEventListener('click', remove);
+      toast.appendChild(text);
+      toast.appendChild(close);
+      stack.appendChild(toast);
+      setTimeout(remove, 5000);
+    }
+
+    function setUploadMessage(el, message) {
+      if (!el) return;
+      el.textContent = message || '';
+      el.classList.toggle('hidden', !message);
     }
 
     function ensureAdSenseScript() {
@@ -1920,7 +1976,13 @@
       const fileInput = document.getElementById('editor-cover-input');
       const coverBtn = document.getElementById('editor-cover-btn');
       const status = document.getElementById('editor-cover-status');
+      const limitsEl = document.getElementById('editor-cover-limits');
       if (!fileInput || !coverBtn) return;
+
+      loadUploadLimits().then((limits) => {
+        fileInput.accept = window.PypUploads ? window.PypUploads.acceptValue(limits) : fileInput.accept;
+        if (limitsEl && window.PypUploads) limitsEl.textContent = window.PypUploads.eachHint(limits);
+      });
 
       coverBtn.onclick = () => fileInput.click();
 
@@ -1928,6 +1990,13 @@
         const file = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
         fileInput.value = '';
         if (!file || !comicId) return;
+        const limits = await loadUploadLimits();
+        const problem = window.PypUploads ? window.PypUploads.fileProblem(file, limits) : '';
+        if (problem) {
+          if (status) status.textContent = problem;
+          showToast(problem, 'error');
+          return;
+        }
 
         // Local preview at fixed thumbnail size
         const localUrl = URL.createObjectURL(file);
@@ -2171,6 +2240,9 @@
 
     async function addNewPage() {
       if (!editingComicId) return;
+      const limits = await loadUploadLimits();
+      const pageAccept = window.PypUploads ? window.PypUploads.acceptValue(limits) : 'image/jpeg,image/png,image/webp,image/gif';
+      const pageHint = window.PypUploads ? window.PypUploads.batchHint(limits) : 'JPEG, PNG, WebP or GIF · up to 25 images, 100 MB total per batch';
 
       // Create popup widget with MULTI file support for mass uploads
       const widget = document.createElement('div');
@@ -2178,15 +2250,16 @@
       widget.innerHTML = `
         <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-lg w-full mx-4" onclick="event.stopImmediatePropagation()">
           <h3 class="text-xl font-semibold mb-2">Add Pages</h3>
-          <div class="text-xs text-slate-400 mb-4">Supports single or multiple images. Max 25MB per image, ~25 images per batch. If upload fails, try fewer/smaller files.</div>
+          <div id="page-upload-hint" class="text-xs text-slate-400 mb-4">${escapeHtml(pageHint)}</div>
           
           <!-- Drag & Drop Zone (multi) -->
           <div id="drop-zone" class="border-2 border-dashed border-blue-500 rounded-2xl p-8 text-center mb-3 cursor-pointer hover:bg-slate-800 transition">
             <div class="text-4xl mb-2">📁</div>
             <div class="font-medium">Drag & drop images here</div>
             <div class="text-sm text-slate-400">or click to browse (multiple files OK)</div>
-            <input type="file" id="page-file-input" accept="image/*" multiple class="hidden">
+            <input type="file" id="page-file-input" accept="${escapeHtml(pageAccept)}" multiple class="hidden">
           </div>
+          <p id="page-upload-message" class="hidden text-xs text-red-300 mb-3" role="status"></p>
 
           <!-- Selected files preview list (for multi) -->
           <div id="selected-list" class="hidden mb-3 max-h-36 overflow-auto border border-slate-800 rounded-xl p-2 text-xs space-y-1 bg-slate-950"></div>
@@ -2234,6 +2307,7 @@
       const makeStart = widget.querySelector('#make-start');
       const cancelBtn = widget.querySelector('#cancel-page');
       const uploadBtn = widget.querySelector('#upload-page');
+      const pageMessage = widget.querySelector('#page-upload-message');
 
       let selectedFiles = [];
 
@@ -2309,27 +2383,13 @@
       }
 
       function addFiles(newFiles) {
-        const valid = [];
-        const maxBytes = 25 * 1024 * 1024;
-        for (const f of newFiles) {
-          // Some browsers leave type empty for certain files — still allow by extension
-          const looksImage = (f.type && f.type.startsWith('image/')) ||
-            /\.(jpe?g|png|gif|webp)$/i.test(f.name || '');
-          if (!looksImage) {
-            alert(`Skipped non-image: ${f.name}`);
-            continue;
-          }
-          if (f.size > maxBytes) {
-            alert(`Skipped (over 25MB): ${f.name}`);
-            continue;
-          }
-          valid.push(f);
-        }
-        if (selectedFiles.length + valid.length > 25) {
-          alert('Max 25 images per batch. Some files were skipped.');
-          valid.splice(25 - selectedFiles.length);
-        }
-        selectedFiles = selectedFiles.concat(valid);
+        const picked = window.PypUploads
+          ? window.PypUploads.selectFiles(selectedFiles, newFiles, limits)
+          : { accepted: newFiles, messages: [] };
+        selectedFiles = selectedFiles.concat(picked.accepted);
+        const message = picked.messages.join(' ');
+        setUploadMessage(pageMessage, message);
+        if (message) showToast(message, 'error');
         // Do not auto-fill "title prefix" with the filename — that becomes a bulk
         // prefix and messes up multi-file names. Filenames are used as page titles
         // when "Use filenames as titles" is checked (default).
@@ -2484,6 +2544,10 @@
         return;
       }
 
+      const limits = await loadUploadLimits();
+      const choiceAccept = window.PypUploads ? window.PypUploads.acceptValue(limits) : 'image/jpeg,image/png,image/webp,image/gif';
+      const choiceHint = window.PypUploads ? window.PypUploads.eachHint(limits) : 'JPEG, PNG, WebP or GIF · up to 25 MB each';
+
       // Create widget for image-based choice (no text box)
       const widget = document.createElement('div');
       widget.className = 'fixed inset-0 bg-black/70 flex items-center justify-center z-[9999]';
@@ -2507,8 +2571,10 @@
             <div class="text-3xl mb-2">🖼️</div>
             <div class="font-medium">Drag & drop choice image here</div>
             <div class="text-sm text-slate-400">or click to browse</div>
-            <input type="file" id="choice-file-input" accept="image/*" class="hidden">
+            <div class="text-xs text-slate-500 mt-2">${escapeHtml(choiceHint)}</div>
+            <input type="file" id="choice-file-input" accept="${escapeHtml(choiceAccept)}" class="hidden">
           </div>
+          <p id="choice-upload-message" class="hidden text-xs text-red-300 mb-3" role="status"></p>
 
           <div class="flex gap-3">
             <button id="cancel-choice" class="flex-1 py-2 border border-slate-700 rounded-2xl text-sm">Cancel</button>
@@ -2526,17 +2592,37 @@
       const targetSelect = widget.querySelector('#choice-target');
       const cancelBtn = widget.querySelector('#cancel-choice');
       const addBtn = widget.querySelector('#add-choice-btn');
+      const choiceMessage = widget.querySelector('#choice-upload-message');
 
       let selectedFile = null;
+
+      function acceptChoiceFile(file) {
+        const problem = window.PypUploads ? window.PypUploads.fileProblem(file, limits) : '';
+        if (problem) {
+          selectedFile = null;
+          setUploadMessage(choiceMessage, problem);
+          showToast(problem, 'error');
+          return;
+        }
+        selectedFile = file;
+        setUploadMessage(choiceMessage, '');
+        dropZone.replaceChildren();
+        const name = document.createElement('div');
+        name.className = 'text-emerald-400';
+        name.textContent = '✓ ' + file.name;
+        const change = document.createElement('div');
+        change.className = 'text-xs text-slate-400 mt-1';
+        change.textContent = 'Click to change';
+        dropZone.appendChild(name);
+        dropZone.appendChild(change);
+        if (fileInput.parentNode !== dropZone) dropZone.appendChild(fileInput);
+      }
 
       // Click browse
       dropZone.onclick = () => fileInput.click();
 
       fileInput.onchange = (e) => {
-        if (e.target.files[0]) {
-          selectedFile = e.target.files[0];
-          dropZone.innerHTML = `<div class="text-emerald-400">✓ ${selectedFile.name}</div><div class="text-xs text-slate-400 mt-1">Click to change</div>`;
-        }
+        if (e.target.files[0]) acceptChoiceFile(e.target.files[0]);
       };
 
       // Drag & drop
@@ -2545,14 +2631,7 @@
       dropZone.ondrop = (e) => {
         e.preventDefault();
         dropZone.classList.remove('bg-slate-800', 'border-amber-400');
-        if (e.dataTransfer.files[0]) {
-          selectedFile = e.dataTransfer.files[0];
-          if (!selectedFile.type.startsWith('image/')) {
-            alert('Drop an image file for the choice');
-            return;
-          }
-          dropZone.innerHTML = `<div class="text-emerald-400">✓ ${selectedFile.name}</div><div class="text-xs text-slate-400 mt-1">Click to change</div>`;
-        }
+        if (e.dataTransfer.files[0]) acceptChoiceFile(e.dataTransfer.files[0]);
       };
 
       cancelBtn.onclick = () => widget.remove();
@@ -2625,6 +2704,9 @@
         page = data.pages.find(p => p.id === pageId);
       }
       if (!page) return alert('Page not found');
+      const limits = await loadUploadLimits();
+      const editAccept = window.PypUploads ? window.PypUploads.acceptValue(limits) : 'image/jpeg,image/png,image/webp,image/gif';
+      const editHint = window.PypUploads ? window.PypUploads.eachHint(limits) : 'JPEG, PNG, WebP or GIF · up to 25 MB each';
 
       // Create edit widget similar to add
       const widget = document.createElement('div');
@@ -2646,8 +2728,10 @@
             <label class="text-xs text-slate-400">Replace image (optional - drag & drop or click)</label>
             <div id="edit-drop-zone" class="border-2 border-dashed border-blue-500 rounded-2xl p-6 text-center mb-2 cursor-pointer hover:bg-slate-800 text-sm">
               <div>Drop new image here or click</div>
-              <input type="file" id="edit-page-file" accept="image/*" class="hidden">
+              <div class="text-xs text-slate-500 mt-2">${escapeHtml(editHint)}</div>
+              <input type="file" id="edit-page-file" accept="${escapeHtml(editAccept)}" class="hidden">
             </div>
+            <p id="edit-upload-message" class="hidden text-xs text-red-300" role="status"></p>
           </div>
 
           <div class="mb-4">
@@ -2671,15 +2755,31 @@
       const textInput = widget.querySelector('#edit-page-text');
       const cancelBtn = widget.querySelector('#cancel-edit');
       const saveBtn = widget.querySelector('#save-edit');
+      const editMessage = widget.querySelector('#edit-upload-message');
 
       let newFile = null;
 
+      function acceptEditFile(file) {
+        const problem = window.PypUploads ? window.PypUploads.fileProblem(file, limits) : '';
+        if (problem) {
+          newFile = null;
+          setUploadMessage(editMessage, problem);
+          showToast(problem, 'error');
+          return;
+        }
+        newFile = file;
+        setUploadMessage(editMessage, '');
+        dropZone.replaceChildren();
+        const name = document.createElement('div');
+        name.className = 'text-emerald-400';
+        name.textContent = '✓ New image selected: ' + file.name;
+        dropZone.appendChild(name);
+        if (fileInput.parentNode !== dropZone) dropZone.appendChild(fileInput);
+      }
+
       dropZone.onclick = () => fileInput.click();
       fileInput.onchange = (e) => {
-        if (e.target.files[0]) {
-          newFile = e.target.files[0];
-          dropZone.innerHTML = `<div class="text-emerald-400">✓ New image selected: ${newFile.name}</div>`;
-        }
+        if (e.target.files[0]) acceptEditFile(e.target.files[0]);
       };
 
       // Basic drag drop for edit too
@@ -2687,10 +2787,7 @@
       dropZone.ondragleave = () => dropZone.classList.remove('bg-slate-800');
       dropZone.ondrop = (e) => {
         e.preventDefault(); dropZone.classList.remove('bg-slate-800');
-        if (e.dataTransfer.files[0]) {
-          newFile = e.dataTransfer.files[0];
-          dropZone.innerHTML = `<div class="text-emerald-400">✓ New image selected: ${newFile.name}</div>`;
-        }
+        if (e.dataTransfer.files[0]) acceptEditFile(e.dataTransfer.files[0]);
       };
 
       cancelBtn.onclick = () => widget.remove();
