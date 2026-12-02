@@ -104,6 +104,22 @@ async function getEmailClient() {
   return emailClient;
 }
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function subjectText(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function sendEmail(to, subject, html, text) {
   const client = await getEmailClient();
   const from = process.env.EMAIL_FROM || '"Pick Your Path Stories" <no-reply@pypstories.com>';
@@ -113,4 +129,4 @@ async function sendEmail(to, subject, html, text) {
   return client.send(message);
 }
 
-module.exports = { getEmailClient, sendEmail };
+module.exports = { getEmailClient, sendEmail, escapeHtml, subjectText };

@@ -30,7 +30,7 @@ const path = require('path');
 const crypto = require('crypto');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
-const { sendEmail } = require('./services/mail');
+const { sendEmail, escapeHtml, subjectText } = require('./services/mail');
 const Stripe = require('stripe');
 
 const PORT = process.env.PORT || 3000;
@@ -825,30 +825,36 @@ async function sendPasswordResetEmail(email, token) {
 }
 
 async function sendStoryApprovedEmail(email, comicTitle, comicId, notes = '') {
+  const safeTitle = escapeHtml(comicTitle);
+  const safeNotes = escapeHtml(notes);
+  const homeUrl = escapeHtml(String(APP_URL || '').replace(/\/+$/, '') + '/');
   const html = `
     <div style="font-family: system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 20px;">
       <h2>🎉 Your story has been approved!</h2>
-      <p>Great news — <strong>${comicTitle}</strong> has passed review and is ready to publish.</p>
-      ${notes ? `<p><strong>Editor notes:</strong><br>${notes}</p>` : ''}
-      <p>You can now publish it from your editor.</p>
+      <p>Great news — <strong>${safeTitle}</strong> has passed review and is ready to publish.</p>
+      ${notes ? `<p><strong>Editor notes:</strong><br>${safeNotes}</p>` : ''}
+      <p>To make it live, go to <strong>My Stories</strong>, find this story's card, and click <strong>Publish</strong>.</p>
+      <p><a href="${homeUrl}">Open PYPStories</a></p>
       <p style="color:#64748b;font-size:14px;">Thank you for creating on Pick Your Path Stories!</p>
     </div>
   `;
-  await sendEmail(email, `Your story "${comicTitle}" has been approved`, html);
+  await sendEmail(email, `Your story "${subjectText(comicTitle)}" has been approved`, html);
   console.log(`\n✅ Approval notification sent to ${email} for "${comicTitle}"`);
 }
 
 async function sendStoryChangesRequestedEmail(email, comicTitle, comicId, notes = '') {
+  const safeTitle = escapeHtml(comicTitle);
+  const safeNotes = escapeHtml(notes);
   const html = `
     <div style="font-family: system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 20px;">
       <h2>📝 Changes requested for your story</h2>
-      <p>Your story <strong>${comicTitle}</strong> has been reviewed. The editor has requested some changes before it can be published.</p>
-      ${notes ? `<p><strong>Editor notes:</strong><br>${notes}</p>` : ''}
+      <p>Your story <strong>${safeTitle}</strong> has been reviewed. The editor has requested some changes before it can be published.</p>
+      ${notes ? `<p><strong>Editor notes:</strong><br>${safeNotes}</p>` : ''}
       <p>Please update your story and re-submit it for review when ready.</p>
       <p style="color:#64748b;font-size:14px;">Thank you!</p>
     </div>
   `;
-  await sendEmail(email, `Changes requested for "${comicTitle}"`, html);
+  await sendEmail(email, `Changes requested for "${subjectText(comicTitle)}"`, html);
   console.log(`\n✅ Changes requested notification sent to ${email} for "${comicTitle}"`);
 }
 
