@@ -35,6 +35,18 @@ function testNoLinksOrHeadings() {
   assert.ok(!/<img\b/i.test(html), html);
 }
 
+function testUnderscoresInsideWords() {
+  assert.strictEqual(markdown.render('my_cool_story'), 'my_cool_story');
+  assert.strictEqual(markdown.render('file_name_v2'), 'file_name_v2');
+  assert.ok(markdown.render('_italic_').includes('<em>italic</em>'));
+  assert.ok(markdown.render('a _italic_ b').includes('<em>italic</em>'));
+  assert.ok(markdown.render(' _slanted_ ').includes('<em>slanted</em>'));
+  assert.strictEqual(markdown.stripMarkdown('my_cool_story'), 'my_cool_story');
+  assert.strictEqual(markdown.stripMarkdown('file_name_v2'), 'file_name_v2');
+  assert.strictEqual(markdown.stripMarkdown('_italic_'), 'italic');
+  assert.strictEqual(markdown.stripMarkdown('a _italic_ b'), 'a italic b');
+}
+
 function testStripMarkdown() {
   const plain = markdown.stripMarkdown('**Bold** and *slanted*\n_more_');
   assert.strictEqual(plain, 'Bold and slanted\nmore');
@@ -46,5 +58,6 @@ testBoldAndItalic();
 testLineBreaks();
 testEscapesHtml();
 testNoLinksOrHeadings();
+testUnderscoresInsideWords();
 testStripMarkdown();
 console.log('PASS markdown-lite');

@@ -15,7 +15,7 @@
     return escaped
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
-      .replace(/(^|[^_])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
+      .replace(/\b_([^_\n]+)_\b/g, '<em>$1</em>');
   }
 
   function stripMarkdown(text) {
@@ -23,7 +23,7 @@
     return source
       .replace(/\*\*([^*]+)\*\*/g, '$1')
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1$2')
-      .replace(/(^|[^_])_([^_\n]+)_/g, '$1$2');
+      .replace(/\b_([^_\n]+)_\b/g, '$1');
   }
 
   function render(text) {
