@@ -12,6 +12,7 @@ const credits = require('./services/credits');
 const offlineDownload = require('./services/offline-download');
 const { planComicDetailUpdate } = require('./services/comic-details');
 const nextComic = require('./services/next-comic');
+const { resendCooldown } = require('./services/verification-cooldown');
 const notifications = require('./services/notifications');
 const contactMessages = require('./services/contact-messages');
 const contactGuard = require('./services/contact-guard');
@@ -259,6 +260,9 @@ try {
 } catch (e) {}
 try {
   db.exec(`ALTER TABLE users ADD COLUMN verification_expires TEXT`);
+} catch (e) {}
+try {
+  db.exec(`ALTER TABLE users ADD COLUMN verification_sent_at TEXT`);
 } catch (e) {}
 try {
   db.exec(`ALTER TABLE users ADD COLUMN password_reset_token TEXT`);
@@ -1005,6 +1009,7 @@ app.post('/api/register', authLimiter, async (req, res) => {
   // Send verification email
   try {
     await sendVerificationEmail(email, verificationToken);
+    db.prepare('UPDATE users SET verification_sent_at = ? WHERE id = ?').run(new Date().toISOString(), userId);
   } catch (emailErr) {
     console.error('Failed to send verification email:', emailErr);
     // Continue anyway - user can request resend
@@ -1135,13 +1140,22 @@ app.post('/api/resend-verification', authLimiter, async (req, res) => {
     return res.json({ success: true, message: 'This email is already verified. You can log in.' });
   }
 
+  const cooldown = resendCooldown(user.verification_sent_at, Date.now());
+  if (!cooldown.allowed) {
+    return res.status(429).json({
+      error: 'Please wait ' + cooldown.retry_after_seconds + ' seconds before requesting another email.',
+      retry_after_seconds: cooldown.retry_after_seconds,
+    });
+  }
+
   // Generate new token
   const verificationToken = crypto.randomBytes(32).toString('hex');
   const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const sentAt = new Date().toISOString();
 
   db.prepare(`
-    UPDATE users SET verification_token = ?, verification_expires = ? WHERE id = ?
-  `).run(verificationToken, verificationExpires, user.id);
+    UPDATE users SET verification_token = ?, verification_expires = ?, verification_sent_at = ? WHERE id = ?
+  `).run(verificationToken, verificationExpires, sentAt, user.id);
 
   try {
     await sendVerificationEmail(user.email, verificationToken);

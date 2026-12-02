@@ -752,6 +752,8 @@
       document.getElementById('register-form').classList.add('hidden');
       document.getElementById('forgot-password-form').classList.add('hidden');
       document.getElementById('reset-password-form').classList.add('hidden');
+      const inbox = document.getElementById('check-inbox-panel');
+      if (inbox) inbox.classList.add('hidden');
 
       const tabLogin = document.getElementById('tab-login');
       const tabReg = document.getElementById('tab-register');
@@ -768,12 +770,20 @@
         tabReg.classList.remove('text-slate-400');
         tabLogin.classList.remove('border-b-2', 'border-blue-500');
         tabLogin.classList.add('text-slate-400');
+      } else if (tab === 'inbox') {
+        if (inbox) inbox.classList.remove('hidden');
+        tabLogin.classList.remove('border-b-2', 'border-blue-500');
+        tabLogin.classList.add('text-slate-400');
+        tabReg.classList.remove('border-b-2', 'border-blue-500');
+        tabReg.classList.add('text-slate-400');
       }
     }
 
     function showForgotPassword() {
       document.getElementById('login-form').classList.add('hidden');
       document.getElementById('register-form').classList.add('hidden');
+      const inbox = document.getElementById('check-inbox-panel');
+      if (inbox) inbox.classList.add('hidden');
       document.getElementById('forgot-password-form').classList.remove('hidden');
     }
 
@@ -858,16 +868,76 @@
         return;
       }
 
-      // Stay in auth modal: switch to login with email filled + clear next steps
-      switchAuthTab('login');
       const loginEmail = document.getElementById('login-email');
       if (loginEmail) loginEmail.value = email;
-      const statusEl = document.getElementById('login-resend-status');
-      if (statusEl) {
-        statusEl.textContent = `Account created. Check ${email} for a verification link (including spam/junk). You can also click Resend verification email.`;
-        statusEl.classList.remove('hidden', 'text-red-400');
-        statusEl.classList.add('text-emerald-400');
-      }
+      showCheckInbox(email);
+      armResendCooldown(60, {
+        kind: 'ok',
+        statusText: function (seconds) { return 'Sent. You can resend in ' + seconds + 's'; },
+      });
+    }
+
+    function showCheckInbox(email) {
+      const emailEl = document.getElementById('check-inbox-email');
+      if (emailEl) emailEl.textContent = email || '';
+      const modal = document.getElementById('auth-modal');
+      if (modal) modal.classList.remove('hidden');
+      switchAuthTab('inbox');
+    }
+
+    let resendCooldownTimer = null;
+
+    function resendButtons() {
+      return ['check-inbox-resend', 'login-resend-btn']
+        .map(function (id) { return document.getElementById(id); })
+        .filter(Boolean);
+    }
+
+    function resendStatusEls() {
+      return ['check-inbox-status', 'login-resend-status']
+        .map(function (id) { return document.getElementById(id); })
+        .filter(Boolean);
+    }
+
+    function armResendCooldown(seconds, options) {
+      const opts = options || {};
+      let left = Math.max(1, Math.floor(Number(seconds) || 60));
+      if (resendCooldownTimer) clearInterval(resendCooldownTimer);
+
+      const paint = function () {
+        resendButtons().forEach(function (button) {
+          if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent || 'Resend verification email';
+          button.disabled = left > 0;
+          button.textContent = left > 0 ? ('Resend in ' + left + 's') : button.dataset.idleLabel;
+        });
+        if (typeof opts.statusText === 'function') {
+          const text = opts.statusText(left);
+          const isError = opts.kind === 'error';
+          resendStatusEls().forEach(function (statusEl) {
+            statusEl.textContent = text;
+            statusEl.classList.remove('hidden');
+            statusEl.classList.toggle('text-red-400', isError);
+            statusEl.classList.toggle('text-emerald-400', !isError);
+          });
+        }
+      };
+      paint();
+      resendCooldownTimer = setInterval(function () {
+        left -= 1;
+        if (left <= 0) {
+          clearInterval(resendCooldownTimer);
+          resendCooldownTimer = null;
+          left = 0;
+          paint();
+          resendStatusEls().forEach(function (statusEl) {
+            statusEl.textContent = 'You can resend the verification email.';
+            statusEl.classList.remove('hidden', 'text-red-400');
+            statusEl.classList.add('text-emerald-400');
+          });
+          return;
+        }
+        paint();
+      }, 1000);
     }
 
     async function resendVerification(email) {
@@ -876,11 +946,61 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ email })
       });
-      const data = await res.json();
+      const data = await res.json().catch(function () { return {}; });
+      if (res.status === 429) {
+        return {
+          ok: false,
+          retryAfter: Number(data.retry_after_seconds) || 60,
+          message: data.error || 'Please wait before requesting another email.',
+        };
+      }
       if (!res.ok || data.error) {
         return { ok: false, message: data.error || 'Failed to send verification email.' };
       }
       return { ok: true, message: data.message || 'Verification email sent if the account exists and is unverified. Check your inbox and spam/junk folder.' };
+    }
+
+    async function sendResendFor(email, statusEl) {
+      resendButtons().forEach(function (button) {
+        if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent || 'Resend verification email';
+        button.disabled = true;
+        button.textContent = 'Sending…';
+      });
+      let result;
+      try {
+        result = await resendVerification(email);
+      } catch (e) {
+        result = { ok: false, message: 'Failed to send verification email.' };
+      }
+      if (result.retryAfter) {
+        armResendCooldown(result.retryAfter, {
+          kind: 'error',
+          statusText: function (seconds) {
+            return 'Please wait ' + seconds + ' seconds before requesting another email.';
+          },
+        });
+        return;
+      }
+      if (result.ok) {
+        armResendCooldown(60, {
+          kind: 'ok',
+          statusText: function (seconds) { return 'Sent. You can resend in ' + seconds + 's'; },
+        });
+        return;
+      }
+      const message = result.message || 'Failed to send verification email.';
+      if (statusEl) {
+        statusEl.textContent = message;
+        statusEl.classList.remove('hidden', 'text-emerald-400');
+        statusEl.classList.add('text-red-400');
+      } else {
+        showToast(message, 'error');
+      }
+      // The server records the send time before SMTP, so a failed send still starts the cooldown.
+      armResendCooldown(60, {
+        kind: 'error',
+        statusText: function () { return message; },
+      });
     }
 
     async function resendFromLogin() {
@@ -895,38 +1015,130 @@
           statusEl.classList.remove('hidden', 'text-emerald-400');
           statusEl.classList.add('text-red-400');
         } else {
-          alert('Please enter your email first.');
+          showToast('Please enter your email first.', 'error');
         }
         return;
       }
 
-      const btn = document.getElementById('login-resend-btn');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Sending…';
-      }
+      await sendResendFor(email, statusEl);
+    }
 
-      try {
-        const result = await resendVerification(email);
-        if (statusEl) {
-          statusEl.textContent = result.message;
-          statusEl.classList.remove('hidden');
-          if (result.ok) {
-            statusEl.classList.remove('text-red-400');
-            statusEl.classList.add('text-emerald-400');
-          } else {
-            statusEl.classList.remove('text-emerald-400');
+    function wireCheckInbox() {
+      const resendBtn = document.getElementById('check-inbox-resend');
+      if (resendBtn && !resendBtn.dataset.wired) {
+        resendBtn.dataset.wired = '1';
+        resendBtn.addEventListener('click', function () {
+          const emailEl = document.getElementById('check-inbox-email');
+          const email = emailEl ? emailEl.textContent.trim() : '';
+          const statusEl = document.getElementById('check-inbox-status');
+          if (!email) {
+            if (statusEl) {
+              statusEl.textContent = 'Enter your email address first.';
+              statusEl.classList.remove('hidden', 'text-emerald-400');
+              statusEl.classList.add('text-red-400');
+            }
+            return;
+          }
+          sendResendFor(email, statusEl);
+        });
+      }
+      const backBtn = document.getElementById('check-inbox-login');
+      if (backBtn && !backBtn.dataset.wired) {
+        backBtn.dataset.wired = '1';
+        backBtn.addEventListener('click', function () {
+          const emailEl = document.getElementById('check-inbox-email');
+          const email = emailEl ? emailEl.textContent.trim() : '';
+          switchAuthTab('login');
+          const loginEmail = document.getElementById('login-email');
+          if (loginEmail && email) loginEmail.value = email;
+        });
+      }
+    }
+
+    function showPageBanner(kind, build) {
+      const existing = document.getElementById('pyp-page-banner');
+      if (existing) existing.remove();
+      const banner = document.createElement('div');
+      banner.id = 'pyp-page-banner';
+      banner.className = kind === 'error' ? 'is-error' : 'is-success';
+      banner.setAttribute('role', 'status');
+      const host = document.getElementById('view-catalog') || document.body;
+      host.insertBefore(banner, host.firstChild);
+      build(banner);
+    }
+
+    function showVerifiedBanner() {
+      showPageBanner('success', function (banner) {
+        const text = document.createElement('div');
+        text.style.flex = '1';
+        const strong = document.createElement('strong');
+        strong.textContent = "You're verified and logged in.";
+        text.appendChild(strong);
+        text.appendChild(document.createTextNode(' Welcome to PYPStories.'));
+        const actions = document.createElement('div');
+        actions.style.display = 'flex';
+        actions.style.gap = '0.5rem';
+        actions.style.flexShrink = '0';
+        const start = document.createElement('button');
+        start.type = 'button';
+        start.className = 'banner-action';
+        start.textContent = 'Start a story';
+        start.addEventListener('click', function () {
+          banner.remove();
+          showCreateComic();
+        });
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'banner-dismiss';
+        dismiss.setAttribute('aria-label', 'Dismiss');
+        dismiss.textContent = '✕';
+        dismiss.addEventListener('click', function () { banner.remove(); });
+        actions.appendChild(start);
+        actions.appendChild(dismiss);
+        banner.appendChild(text);
+        banner.appendChild(actions);
+      });
+    }
+
+    function showVerifyFailedBanner(message) {
+      showPageBanner('error', function (banner) {
+        const text = document.createElement('div');
+        text.style.flex = '1';
+        text.textContent = message || 'Verification failed. The link may have expired.';
+        const actions = document.createElement('div');
+        actions.style.display = 'flex';
+        actions.style.gap = '0.5rem';
+        const resend = document.createElement('button');
+        resend.type = 'button';
+        resend.className = 'banner-action';
+        resend.textContent = 'Resend verification email';
+        resend.addEventListener('click', function () {
+          banner.remove();
+          showAuthModal('login');
+          const emailInput = document.getElementById('login-email');
+          const statusEl = document.getElementById('login-resend-status');
+          if (emailInput && emailInput.value.trim()) {
+            resendFromLogin();
+            return;
+          }
+          if (emailInput) emailInput.focus();
+          if (statusEl) {
+            statusEl.textContent = 'Enter your email address, then resend the verification email.';
+            statusEl.classList.remove('hidden', 'text-emerald-400');
             statusEl.classList.add('text-red-400');
           }
-        } else {
-          alert(result.message);
-        }
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = 'Resend verification email';
-        }
-      }
+        });
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'banner-dismiss';
+        dismiss.setAttribute('aria-label', 'Dismiss');
+        dismiss.textContent = '✕';
+        dismiss.addEventListener('click', function () { banner.remove(); });
+        actions.appendChild(resend);
+        actions.appendChild(dismiss);
+        banner.appendChild(text);
+        banner.appendChild(actions);
+      });
     }
 
     async function sendForgotPassword() {
@@ -4719,14 +4931,16 @@
     // Init
     async function init() {
       if (typeof window.ensurePrivatePanels === 'function') window.ensurePrivatePanels();
+      wireCheckInbox();
       initTailwind();
       await loadPublicConfig();
       
       const urlParams = new URLSearchParams(window.location.search);
       
-      // Handle email verification token
+      // Handle email verification token. Reset links also use ?token= and must keep it.
       const verifyToken = urlParams.get('token');
-      if (verifyToken) {
+      const isResetLink = window.location.pathname.includes('/reset-password');
+      if (verifyToken && !isResetLink) {
         try {
           const res = await fetch('/api/verify-email', {
             method: 'POST',
@@ -4734,16 +4948,16 @@
             body: JSON.stringify({ token: verifyToken })
           });
           const data = await res.json();
-          
+          window.history.replaceState({}, document.title, window.location.pathname);
           if (data.success) {
-            alert('Email verified successfully! You are now logged in.');
-            window.history.replaceState({}, document.title, window.location.pathname);
             await updateAuthUI();
+            showVerifiedBanner();
           } else {
-            alert(data.error || 'Verification failed. The link may have expired.');
+            showVerifyFailedBanner(data.error || 'Verification failed. The link may have expired.');
           }
         } catch (e) {
-          alert('Verification failed. Please try again or request a new link.');
+          window.history.replaceState({}, document.title, window.location.pathname);
+          showVerifyFailedBanner('Verification failed. Please try again or request a new link.');
         }
       }
 
