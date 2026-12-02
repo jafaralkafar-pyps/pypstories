@@ -161,6 +161,8 @@
     }
 
     function hideMainViews() {
+      const account = document.getElementById('view-account');
+      if (account && !account.classList.contains('hidden')) flushNoticeMarkRead();
       ['view-catalog', 'view-my-comics', 'view-purchased', 'view-admin-reviews', 'view-account'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
@@ -377,6 +379,7 @@
                   aria-expanded="false" aria-haspopup="true" aria-controls="nav-menu-dropdown">
                   <span class="w-6 h-6 bg-slate-700 rounded-full flex items-center justify-center text-[10px] flex-shrink-0">${initial}</span>
                   <span class="max-w-[5.5rem] truncate">${displayName}</span>
+                  <span data-notice-count class="hidden ml-1 text-[10px] px-2 py-0.5 bg-blue-600 text-white rounded-full"></span>
                   <svg class="w-3.5 h-3.5 text-slate-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>
                 </button>
                 <div id="nav-menu-dropdown"
@@ -395,7 +398,9 @@
           `;
           wireNavUserMenu();
           refreshNoticeBadge();
+          bindNoticeRefresh();
         } else {
+          bindNoticeRefresh();
           container.innerHTML = `
             <div class="flex items-center gap-1.5 sm:gap-2">
               <button type="button" onclick="showAuthModal('login')" class="px-2.5 sm:px-4 py-1 sm:py-1.5 text-xs sm:text-sm font-medium border border-slate-600 rounded-2xl hover:bg-slate-900">Log in</button>
@@ -408,7 +413,55 @@
             <button type="button" onclick="showAuthModal('login')" class="px-2.5 sm:px-4 py-1 sm:py-1.5 text-xs sm:text-sm font-medium border border-slate-600 rounded-2xl hover:bg-slate-900">Log in</button>
             <button type="button" onclick="showAuthModal('register')" class="px-2.5 sm:px-4 py-1 sm:py-1.5 text-xs sm:text-sm font-medium bg-white text-slate-900 rounded-2xl hover:bg-slate-100">Sign up</button>
           </div>`;
+        bindNoticeRefresh();
       }
+    }
+
+    let noticePollTimer = null;
+    let noticeMarkReadTimer = null;
+    let noticePollBound = false;
+
+    function bindNoticeRefresh() {
+      if (!noticePollBound) {
+        noticePollBound = true;
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible' && currentUser) refreshNoticeBadge();
+        });
+        window.addEventListener('focus', function () {
+          if (currentUser) refreshNoticeBadge();
+        });
+      }
+      if (noticePollTimer) {
+        clearInterval(noticePollTimer);
+        noticePollTimer = null;
+      }
+      if (!currentUser) return;
+      noticePollTimer = setInterval(function () {
+        if (!currentUser || document.visibilityState === 'hidden') return;
+        refreshNoticeBadge();
+      }, 60000);
+    }
+
+    function scheduleNoticeMarkRead() {
+      if (noticeMarkReadTimer) clearTimeout(noticeMarkReadTimer);
+      noticeMarkReadTimer = setTimeout(function () {
+        noticeMarkReadTimer = null;
+        markDisplayedNoticesRead();
+      }, 2000);
+    }
+
+    function flushNoticeMarkRead() {
+      if (!noticeMarkReadTimer) return;
+      clearTimeout(noticeMarkReadTimer);
+      noticeMarkReadTimer = null;
+      markDisplayedNoticesRead();
+    }
+
+    function markDisplayedNoticesRead() {
+      if (!currentUser) return;
+      fetch('/api/notifications/read-all', { method: 'POST' })
+        .then(function (res) { if (res.ok) refreshNoticeBadge(); })
+        .catch(function () {});
     }
 
     async function refreshNoticeBadge() {
@@ -419,9 +472,10 @@
         if (!res.ok) return;
         const data = await res.json();
         const count = Number(data.unread_count) || 0;
+        const label = count > 9 ? '9+' : String(count);
         badges.forEach((el) => {
           if (count > 0) {
-            el.textContent = String(count);
+            el.textContent = label;
             el.classList.remove('hidden');
           } else {
             el.textContent = '';
@@ -469,6 +523,7 @@
           empty.classList.toggle('hidden', items.length > 0);
         }
         items.forEach((notice) => list.appendChild(placeAccountNotice(notice)));
+        if (items.some((notice) => notice.unread)) scheduleNoticeMarkRead();
       } catch (e) {
         if (empty) {
           empty.textContent = 'Could not load notices.';
@@ -1279,6 +1334,10 @@
       if (readAll && !readAll.dataset.wired) {
         readAll.dataset.wired = '1';
         readAll.onclick = async () => {
+          if (noticeMarkReadTimer) {
+            clearTimeout(noticeMarkReadTimer);
+            noticeMarkReadTimer = null;
+          }
           const res = await fetch('/api/notifications/read-all', { method: 'POST' });
           if (!res.ok) return;
           await loadAccountNotices();
@@ -1454,7 +1513,11 @@
       const emptyEl = document.getElementById('browse-empty');
       if (emptyEl && authorFilter && !allComics.length) {
         emptyEl.classList.remove('hidden');
-        emptyEl.textContent = `No published stories found for @${authorFilter}.`;
+        const ownName = currentUser && currentUser.username ? String(currentUser.username) : '';
+        const mine = ownName && ownName.toLowerCase() === String(authorFilter).toLowerCase();
+        emptyEl.textContent = mine
+          ? "You haven't published any stories yet. Approved stories appear here after you click Publish on My Stories."
+          : ('No published stories yet for @' + authorFilter + '.');
       } else if (emptyEl && !allComics.length) {
         emptyEl.textContent = 'No stories match your filters.';
       }
@@ -1617,10 +1680,18 @@
         const quarantineNote = status === 'quarantined'
           ? `<div class="mt-2 text-xs text-red-300/90 leading-snug">Content filter flagged text. Edit titles, page text, or choice labels to remove disallowed language, then re-submit. See <a href="/content-policy.html" class="underline hover:text-red-200" onclick="event.stopPropagation()">Content Policy</a>.</div>`
           : '';
+        const approvedHint = status === 'approved'
+          ? '<div class="mt-1 text-xs text-blue-300 font-semibold">Approved. Click Publish to make it live.</div>'
+          : '';
+        const changesNote = status === 'changes_requested' && comic.review_notes
+          ? `<div class="mt-2 text-xs text-amber-200/90 leading-snug">${escapeHtml(String(comic.review_notes).slice(0, 300))}</div>`
+          : '';
         div.innerHTML = `
           <div class="font-semibold text-xl">${comic.title}</div>
           <div class="text-sm text-slate-400 mt-0.5">${comic.genre} • ${comic.page_count || 0} pages ${comic.price ? '• $' + comic.price : '• Free'}</div>
           <div class="mt-1 text-xs ${statusColor}">Status: ${statusText}</div>
+          ${approvedHint}
+          ${changesNote}
           ${quarantineNote}
           <div class="mt-4 text-xs flex flex-wrap gap-3 text-slate-400">
             <span>${comic.view_count || 0} views</span>

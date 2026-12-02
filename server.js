@@ -442,6 +442,65 @@ function loadComicContentBundle(comicId) {
   };
 }
 
+function fitNoticeText(text, max) {
+  const value = String(text || '').trim();
+  if (value.length <= max) return value;
+  return value.slice(0, max).trim();
+}
+
+/** In-site notice for the story owner. Failure must not break the request, and this never emails. */
+function notifyStoryOwner(comic, kind, notes) {
+  if (!comic || !comic.user_id) return;
+  const storyTitle = String(comic.title || 'Your story');
+  const note = String(notes || '').trim();
+  let title = '';
+  let body = '';
+  if (kind === 'approved') {
+    title = 'Your story was approved';
+    const base = '"' + storyTitle + '" passed review. Go to My Stories and click Publish to make it live.';
+    if (note) {
+      const room = notifications.BODY_MAX - base.length - 2;
+      const extra = fitNoticeText(note, Math.max(0, room));
+      body = extra ? (base + '\n\n' + extra) : base;
+    } else {
+      body = base;
+    }
+  } else if (kind === 'changes_requested') {
+    title = 'Changes requested for "' + storyTitle + '"';
+    const instruction = 'Update the story and submit it for review again.';
+    if (note) {
+      const room = notifications.BODY_MAX - instruction.length - 2;
+      const extra = fitNoticeText(note, Math.max(0, room));
+      body = extra ? (extra + '\n\n' + instruction) : instruction;
+    } else {
+      body = instruction;
+    }
+  } else if (kind === 'published') {
+    title = '"' + storyTitle + '" is live';
+    body = 'Readers can now find it on Browse and at your share link.';
+  } else if (kind === 'quarantined') {
+    title = '"' + storyTitle + '" was sent back';
+    const instruction = 'Update the story and submit it for review again.';
+    if (note) {
+      const room = notifications.BODY_MAX - instruction.length - 2;
+      const extra = fitNoticeText(note, Math.max(0, room));
+      body = extra ? (extra + '\n\n' + instruction) : instruction;
+    } else {
+      body = instruction;
+    }
+  } else {
+    return;
+  }
+  try {
+    notifications.createSystemNotification(db, comic.user_id, {
+      title: fitNoticeText(title, notifications.TITLE_MAX),
+      body: fitNoticeText(body, notifications.BODY_MAX),
+    });
+  } catch (err) {
+    console.error('Story notice failed');
+  }
+}
+
 /** Mark story quarantined (auto content filter). Reuses review_notes for reason. */
 function quarantineComic(comicId, reason) {
   const note = String(reason || 'Automatically quarantined by content filter').slice(0, 2000);
@@ -452,6 +511,8 @@ function quarantineComic(comicId, reason) {
         last_reviewed_at = datetime('now')
     WHERE id = ?
   `).run(note, comicId);
+  const comic = db.prepare('SELECT id, user_id, title FROM comics WHERE id = ?').get(comicId);
+  notifyStoryOwner(comic, 'quarantined', note);
 }
 
 
@@ -2755,6 +2816,9 @@ app.post('/api/admin/review', requireAuth, requireEditor, async (req, res) => {
     // Don't fail the review if email fails
   }
 
+  if (newStatus === 'approved') notifyStoryOwner(comic, 'approved', notes);
+  else if (newStatus === 'changes_requested') notifyStoryOwner(comic, 'changes_requested', notes);
+
   res.json({ success: true, status: newStatus });
 });
 
@@ -2792,6 +2856,7 @@ app.post('/api/comics/:id/publish', requireAuth, requireVerified, (req, res) => 
   }
 
   db.prepare(`UPDATE comics SET status = 'published' WHERE id = ?`).run(comicId);
+  notifyStoryOwner(comic, 'published');
   res.json({ success: true, status: 'published' });
 });
 

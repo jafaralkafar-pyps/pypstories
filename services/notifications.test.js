@@ -195,6 +195,35 @@ function testPlainTextRendering() {
   console.log('PASS notices render as plain text with https links only');
 }
 
+function testSystemNotification() {
+  const db = baseDb();
+  assert.throws(
+    () => notices.createSystemNotification(db, 2, { title: '', body: 'Hello' }),
+    (err) => err.status === 400
+  );
+  assert.throws(
+    () => notices.createSystemNotification(db, 99, { title: 'Hi', body: 'There' }),
+    (err) => err.status === 400
+  );
+  assert.throws(
+    () => notices.createSystemNotification(db, 2, { title: 'x'.repeat(notices.TITLE_MAX + 1), body: 'There' }),
+    (err) => err.status === 400
+  );
+  const row = notices.createSystemNotification(db, 2, {
+    title: 'Your story was approved',
+    body: '"Demo" passed review. Go to My Stories and click Publish to make it live.',
+    link_url: 'https://example.com/should-not-stick',
+  });
+  assert.strictEqual(row.user_id, 2);
+  assert.strictEqual(row.link_url, null);
+  assert.strictEqual(row.unread, true);
+  assert.strictEqual(row.title, 'Your story was approved');
+  const listed = notices.listForUser(db, 2);
+  assert.strictEqual(listed.unread_count, 1);
+  assert.strictEqual(listed.notifications[0].id, row.id);
+  console.log('PASS system notices skip the admin check and never set a link');
+}
+
 function testNoEmail() {
   const src = fs.readFileSync(path.join(__dirname, 'notifications.js'), 'utf8');
   assert.ok(!/nodemailer|sendMail|mailto:/i.test(src));
@@ -206,6 +235,7 @@ function main() {
   testAdminOnlyAndValidation();
   testOwnRowsOnly();
   testPlainTextRendering();
+  testSystemNotification();
   testNoEmail();
   console.log('ALL PASS');
 }

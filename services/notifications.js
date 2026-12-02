@@ -91,9 +91,7 @@ function publicNotice(row) {
   };
 }
 
-function createNotification(db, actor, input) {
-  if (!canSendNotification(actor)) throw fail(403, 'Admin access required');
-  const notice = validateNotificationInput(db, input);
+function insertNotice(db, notice) {
   const result = db.prepare(`
     INSERT INTO notifications (user_id, title, body, link_url)
     VALUES (?, ?, ?, ?)
@@ -103,6 +101,21 @@ function createNotification(db, actor, input) {
     FROM notifications WHERE id = ?
   `).get(result.lastInsertRowid);
   return publicNotice(row);
+}
+
+function createNotification(db, actor, input) {
+  if (!canSendNotification(actor)) throw fail(403, 'Admin access required');
+  return insertNotice(db, validateNotificationInput(db, input));
+}
+
+function createSystemNotification(db, userId, input) {
+  const payload = input || {};
+  return insertNotice(db, validateNotificationInput(db, {
+    user_id: userId,
+    title: payload.title,
+    body: payload.body,
+    link_url: null,
+  }));
 }
 
 function listForUser(db, userId) {
@@ -170,6 +183,7 @@ module.exports = {
   canSendNotification,
   validateNotificationInput,
   createNotification,
+  createSystemNotification,
   listForUser,
   markRead,
   markAllRead,
