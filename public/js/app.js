@@ -3626,7 +3626,12 @@
       if (words.length > 240) {
         desc = words.slice(0, 240).join(' ') + '…';
       }
-      document.getElementById('info-description').textContent = desc;
+      const descEl = document.getElementById('info-description');
+      if (window.PypMarkdown && typeof window.PypMarkdown.render === 'function') {
+        descEl.innerHTML = window.PypMarkdown.render(desc);
+      } else {
+        descEl.textContent = desc;
+      }
 
       // Share link (published stories only) — opens Story Details via /?comic=ID
       const shareBox = document.getElementById('info-share-box');

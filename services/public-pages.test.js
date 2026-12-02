@@ -156,6 +156,16 @@ function buildDb() {
     .run(4, 20, 'Step into the meadow', 21);
   db.prepare('INSERT INTO choices (id, from_page_id, choice_text, to_page_id) VALUES (?, ?, ?, ?)')
     .run(5, 21, 'Climb the far ridge', 22);
+
+  db.prepare(`
+    INSERT INTO comics (id, user_id, title, description, genre, cover_image, status, submitted_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    6, 1, 'Marked Path',
+    '**Bold title** and *slanted* and _underscored_.\nSecond line.\n\n<script>alert(1)</script>',
+    'Fantasy', '', 'published',
+    '2026-10-05 12:00:00', '2026-09-05 12:00:00'
+  );
   return db;
 }
 
@@ -365,8 +375,8 @@ async function main() {
     choiceLists.forEach((list) => assert.ok(!/<a\b/i.test(list), list));
     assert.ok(!paid.body.includes('/api/'));
     assert.ok(paid.body.includes('href="/?comic=4&amp;start=1"'));
-    assert.ok(paid.body.includes('>Start reading</a>'));
-    assert.ok(paid.body.includes('>Keep reading in the app</a>'));
+    assert.strictEqual((paid.body.match(/>Start reading<\/a>/g) || []).length, 1);
+    assert.ok(!paid.body.includes('Keep reading in the app'));
     assert.ok(paid.body.includes('branching story'));
     assert.ok(!/choose your own adventure/i.test(paid.body));
     assert.ok(!paid.body.includes('CYOA'));
@@ -377,6 +387,20 @@ async function main() {
     assert.ok(freeStory.body.includes('FREE_NEXT_TEXT'));
     assert.ok(!freeStory.body.includes('FREE_SECRET_TEXT'));
     assert.ok(!freeStory.body.includes('Far ridge'));
+
+    const marked = await request(server, '/story/6/marked-path');
+    assert.strictEqual(marked.status, 200);
+    assert.ok(marked.body.includes('<strong>Bold title</strong>'));
+    assert.ok(marked.body.includes('<em>slanted</em>'));
+    assert.ok(marked.body.includes('<em>underscored</em>'));
+    assert.ok(marked.body.includes('Second line'));
+    assert.ok(marked.body.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!marked.body.includes('<script>alert(1)</script>'));
+    assert.ok(marked.body.includes('content="Bold title and slanted and underscored. Second line. &lt;script&gt;alert(1)&lt;/script&gt;"'));
+    assert.ok(!marked.body.includes('content="**'));
+    assert.strictEqual((marked.body.match(/>Start reading<\/a>/g) || []).length, 1);
+    assert.ok(marked.body.includes('href="/?comic=6&amp;start=1"'));
+    assert.ok(!marked.body.includes('Keep reading in the app'));
 
     const pageCover = await request(server, '/story/3/page-cover');
     assert.strictEqual(pageCover.status, 200);

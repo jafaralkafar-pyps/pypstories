@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { findStartPage } = require('./read-access');
+const markdown = require('../public/js/markdown-lite');
 
 const CANONICAL_ORIGIN = 'https://www.pypstories.com';
 const ADSENSE_ACCOUNT = 'ca-pub-9811413201474824';
@@ -347,17 +348,17 @@ function renderStoryPage(story, samplePages) {
   const title = story.title || 'Untitled';
   const author = story.author || 'unknown';
   const genre = story.genre || 'Story';
-  const description = plainText(story.description, 160) || (title + ' — a branching story on Pick Your Path Stories.');
+  const rawDescription = String(story.description || '');
+  const limitedDescription = rawDescription.length > 4000 ? rawDescription.slice(0, 4000) : rawDescription;
+  const description = plainText(markdown.stripMarkdown(rawDescription), 160) || (title + ' — a branching story on Pick Your Path Stories.');
   const cover = safeImageSrc(story.cover_image);
   const image = cover
     ? `<img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" class="w-full rounded-2xl border border-slate-800 bg-slate-950 mb-6">`
     : '';
-  const bodyText = plainText(story.description, 4000);
+  const bodyHtml = String(limitedDescription).trim()
+    ? markdown.render(limitedDescription)
+    : 'A branching story on Pick Your Path Stories.';
   const teaser = renderTeaserHtml(story, samplePages || []);
-  const afterTeaser = teaser
-    ? `<p class="mt-6">${readerLink(story.id, 'Start reading')}</p>
-    <p class="mt-3">${readerLink(story.id, 'Keep reading in the app')}</p>`
-    : '';
   return pageDocument({
     title: title + ' · Pick Your Path Stories',
     description,
@@ -367,10 +368,9 @@ function renderStoryPage(story, samplePages) {
     <h1 class="text-3xl sm:text-4xl font-semibold tracking-tighter text-slate-100 mb-2">${escapeHtml(title)}</h1>
     <p class="text-sm text-slate-400 mb-6">by ${escapeHtml(author)}</p>
     ${image}
-    <p>${escapeHtml(bodyText || 'A branching story on Pick Your Path Stories.')}</p>
+    <div class="story-description">${bodyHtml}</div>
     <p class="mt-6">${readerLink(story.id, 'Start reading')}</p>
-    ${teaser}
-    ${afterTeaser}`,
+    ${teaser}`,
   });
 }
 
