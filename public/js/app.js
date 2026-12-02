@@ -2060,6 +2060,64 @@
       };
     }
 
+    async function wireEditorNextPart(comic) {
+      const select = document.getElementById('editor-next-comic');
+      const status = document.getElementById('editor-next-status');
+      if (!select || !comic) return;
+      const savedValue = comic.next_comic && comic.next_comic.id ? String(comic.next_comic.id) : '';
+      select.onchange = null;
+      select.replaceChildren();
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = 'None';
+      select.appendChild(none);
+      try {
+        const res = await fetch('/api/comics?my=1');
+        const rows = await res.json();
+        (Array.isArray(rows) ? rows : []).forEach((row) => {
+          if (Number(row.id) === Number(comic.id) || row.status !== 'published') return;
+          const option = document.createElement('option');
+          option.value = String(row.id);
+          option.textContent = row.title || ('Story ' + row.id);
+          select.appendChild(option);
+        });
+      } catch (err) {
+        console.error(err);
+      }
+      select.value = [...select.options].some((option) => option.value === savedValue) ? savedValue : '';
+      select.onchange = async () => {
+        const nextValue = select.value;
+        const label = select.options[select.selectedIndex] ? select.options[select.selectedIndex].textContent : 'None';
+        const question = nextValue
+          ? ('Readers who finish this story will open "' + label + '" next. Save that?')
+          : 'Clear the next part?';
+        if (!confirm(question)) {
+          select.value = savedValue;
+          return;
+        }
+        try {
+          const res = await fetch('/api/comics/' + comic.id, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ next_comic_id: nextValue || null }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.error) {
+            if (status) status.textContent = data.error || 'Could not save the next part.';
+            select.value = savedValue;
+            return;
+          }
+          if (status) status.textContent = nextValue ? 'Next part saved.' : 'Next part cleared.';
+          if (data.status && editorComic) editorComic.status = data.status;
+          await loadEditor(comic.id);
+        } catch (err) {
+          console.error(err);
+          if (status) status.textContent = 'Could not save the next part.';
+          select.value = savedValue;
+        }
+      };
+    }
+
     async function loadEditor(comicId) {
       const res = await fetch(`/api/comics/${comicId}`);
       const comic = await res.json();
@@ -2070,6 +2128,7 @@
       if (descInput) descInput.value = comic.description || '';
       const reviewNote = document.getElementById('editor-review-note');
       if (reviewNote) reviewNote.classList.toggle('hidden', !REVIEW_LOCK_STATUSES.includes(comic.status));
+      wireEditorNextPart(comic);
       if (titleInput) {
         titleInput.value = comic.title || '';
         titleInput.onkeydown = (e) => {
@@ -4451,6 +4510,23 @@
         card.appendChild(button);
       }
 
+      if (!readerFromEditor && readerComic && readerComic.next_comic && readerComic.next_comic.id) {
+        const next = readerComic.next_comic;
+        addButton('Next chapter', primary, async () => {
+          closeReader();
+          let openDirectly = false;
+          try {
+            const res = await fetch('/api/comics/' + next.id);
+            const data = await res.json();
+            const free = !data.price && !(Number(data.price_cents) > 0);
+            openDirectly = !!(free || data.library_access || data.purchased);
+          } catch (err) {
+            openDirectly = false;
+          }
+          if (openDirectly) openReader(next.id);
+          else showComicInfo(next.id);
+        });
+      }
       addButton('Read again', readerFromEditor ? primary : secondary, () => restartStory());
       if (!readerFromEditor) {
         addButton('Rate this story', secondary, async () => {

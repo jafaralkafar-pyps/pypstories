@@ -11,6 +11,7 @@ const storageService = require('./services/storage');
 const credits = require('./services/credits');
 const offlineDownload = require('./services/offline-download');
 const { planComicDetailUpdate } = require('./services/comic-details');
+const nextComic = require('./services/next-comic');
 const notifications = require('./services/notifications');
 const contactMessages = require('./services/contact-messages');
 const contactGuard = require('./services/contact-guard');
@@ -304,6 +305,7 @@ try {
   db.exec(`ALTER TABLE comics ADD COLUMN price_cents INTEGER DEFAULT 0`);
 } catch (e) {}
 offlineDownload.ensureAllowDownloadColumn(db);
+nextComic.ensureNextComicColumn(db);
 notifications.ensureNotificationsTable(db);
 try {
   db.exec(`ALTER TABLE comics ADD COLUMN cover_image TEXT`);
@@ -1949,6 +1951,9 @@ app.get('/api/comics/:id', (req, res) => {
   comic.pageCount = pages.length;
   comic.hasStart = pages.some(p => p.is_start);
   comic.price = comic.price_cents ? (comic.price_cents / 100).toFixed(2) : null;
+  const nextPublished = nextComic.publishedNextComic(db, comic);
+  delete comic.next_comic_id;
+  if (nextPublished) comic.next_comic = nextPublished;
   comic.offline_copy_included = offlineDownload.offlineCopyIncluded(comic) ? 1 : 0;
 
   const ratingRow = db.prepare(`
@@ -2549,6 +2554,20 @@ app.post('/api/comics/:id', requireAuth, requireVerified, (req, res) => {
     values.push(detailPlan.fields.price_cents);
   }
   const contentChanged = detailPlan.contentChanged;
+
+  if (req.body.next_comic_id !== undefined) {
+    const parsed = nextComic.parseNextComicId(req.body.next_comic_id);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    if (parsed.present) {
+      const nextCheck = nextComic.validateNextComic(db, comic, parsed.value);
+      if (!nextCheck.ok) return res.status(400).json({ error: nextCheck.error });
+      const storedNext = comic.next_comic_id == null ? null : Number(comic.next_comic_id);
+      if (storedNext !== nextCheck.value) {
+        updates.push('next_comic_id = ?');
+        values.push(nextCheck.value);
+      }
+    }
+  }
 
   if (req.body.allow_download !== undefined) {
     let downloadChange;

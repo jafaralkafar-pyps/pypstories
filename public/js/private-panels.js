@@ -72,6 +72,12 @@
               <p class="text-[10px] text-slate-500 mt-1">Basic formatting: **bold** and *italic*</p>
               <div id="editor-details-status" class="text-[9px] text-slate-500 mt-0.5">0 = Free • ≥$5.99 = full story/bundle • chapters for smaller prices</div>
               <p id="editor-review-note" class="hidden text-[11px] text-amber-300 mt-2 max-w-xl">Changing the title, description, price, cover, or pages sends this story back to Draft and it needs review again.</p>
+              <label for="editor-next-comic" class="block mt-3 text-xs text-slate-400">Next part (optional)</label>
+              <select id="editor-next-comic" class="mt-1 w-full max-w-xl bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+                <option value="">None</option>
+              </select>
+              <p class="text-[10px] text-slate-500 mt-1 max-w-xl">When readers reach an ending, they'll see a Next chapter button that opens this story.</p>
+              <p id="editor-next-status" class="text-[11px] text-emerald-400 mt-1"></p>
               <label class="mt-3 flex items-start gap-2 text-xs text-slate-300 max-w-xl">
                 <input id="editor-allow-download" type="checkbox" class="mt-0.5 accent-blue-600">
                 <span>Allow buyers to download an offline copy</span>
