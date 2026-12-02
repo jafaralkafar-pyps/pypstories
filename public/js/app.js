@@ -1068,9 +1068,10 @@
         return;
       }
       if (result.ok) {
+        const message = result.message || 'If an account exists and still needs verification, a verification email has been sent. Check your inbox and spam/junk folder. If you just requested one, wait a minute before trying again.';
         armResendCooldown(60, {
           kind: 'ok',
-          statusText: function (seconds) { return 'Sent. You can resend in ' + seconds + 's'; },
+          statusText: function () { return message; },
         });
         return;
       }

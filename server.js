@@ -12,7 +12,6 @@ const credits = require('./services/credits');
 const offlineDownload = require('./services/offline-download');
 const { planComicDetailUpdate } = require('./services/comic-details');
 const nextComic = require('./services/next-comic');
-const { resendCooldown } = require('./services/verification-cooldown');
 const verificationMessages = require('./services/verification-messages');
 const notifications = require('./services/notifications');
 const viewCount = require('./services/view-count');
@@ -1199,23 +1198,8 @@ app.post('/api/resend-verification', authLimiter, async (req, res) => {
   }
 
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase());
-
-  if (!user) {
-    // Don't reveal if user exists
-    return res.json({ success: true, message: 'If an account exists, a verification email has been sent. Check your inbox and spam/junk folder.' });
-  }
-
-  if (user.email_verified) {
-    return res.json({ success: true, message: 'This email is already verified. You can log in.' });
-  }
-
-  const cooldown = resendCooldown(user.verification_sent_at, Date.now());
-  if (!cooldown.allowed) {
-    return res.status(429).json({
-      error: 'Please wait ' + cooldown.retry_after_seconds + ' seconds before requesting another email.',
-      retry_after_seconds: cooldown.retry_after_seconds,
-    });
-  }
+  const plan = verificationMessages.planResend(user, Date.now());
+  if (!plan.send) return res.json(plan.body);
 
   // Generate new token
   const verificationToken = crypto.randomBytes(32).toString('hex');
@@ -1235,7 +1219,7 @@ app.post('/api/resend-verification', authLimiter, async (req, res) => {
     });
   }
 
-  res.json({ success: true, message: 'Verification email has been resent. Check your inbox and spam/junk folder (Yahoo and others often filter these).' });
+  res.json(plan.body);
 });
 
 // Get current verification status
