@@ -311,7 +311,7 @@
               </div>
               <button type="button" onclick="showMyComics()" class="nav-desktop-only text-xs px-2 py-1.5 hover:bg-slate-800 rounded-xl border border-slate-700">My Stories</button>
               <button type="button" onclick="showPurchased()" class="nav-desktop-only text-xs px-2 py-1.5 hover:bg-slate-800 rounded-xl border border-slate-700">My Library</button>
-              <button type="button" onclick="showAdminReviews()" class="nav-desktop-only text-xs px-2 py-1.5 hover:bg-slate-800 rounded-xl border border-slate-700 ${isStaff ? '' : 'hidden'}">Review Queue</button>
+              ${isStaff ? '<button type="button" onclick="showAdminReviews()" class="nav-desktop-only text-xs px-2 py-1.5 hover:bg-slate-800 rounded-xl border border-slate-700">Review Queue</button>' : ''}
               <button type="button" onclick="logout()" class="nav-desktop-only text-xs px-3 py-1.5 hover:bg-slate-800 rounded-xl border border-slate-700">Log out</button>
 
               <div id="nav-user-menu" class="nav-mobile-only relative">
@@ -1541,7 +1541,7 @@
 
     async function showAdminReviews() {
       if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'editor')) {
-        alert('Admin access required');
+        showHome();
         return;
       }
 
