@@ -1524,6 +1524,17 @@
     }
 
     // Full-story minimum is $5.99. Free and chapter-priced stories are not a full purchase.
+    function formatViews(n) {
+      const count = Math.max(0, Math.floor(Number(n) || 0));
+      return count === 1 ? '1 view' : (count + ' views');
+    }
+
+    function recordStoryView(comicId) {
+      const id = Number(comicId);
+      if (!id) return;
+      fetch('/api/comics/' + id + '/view', { method: 'POST' }).catch(function () {});
+    }
+
     function storyOffersOfflineCopy(comic) {
       if (!comic || !comic.allow_download) return false;
       if (comic.offline_copy_included === 0 || comic.offline_copy_included === false) return false;
@@ -1573,7 +1584,7 @@
             <div class="flex-1"></div>
             
             <div class="flex justify-between items-center text-xs pt-3 border-t border-slate-800 mt-2 text-slate-400 gap-2">
-              <div class="truncate">${comic.page_count || 0} pages · ${comic.view_count || 0} views${storyOffersOfflineCopy(comic) ? ' · Offline copy included' : ''}</div>
+              <div class="truncate">${comic.page_count || 0} pages · ${formatViews(comic.view_count)}${storyOffersOfflineCopy(comic) ? ' · Offline copy included' : ''}</div>
               <div class="flex-shrink-0 text-right">
                 <span class="text-amber-300/90">${comic.avg_rating != null ? '★ ' + comic.avg_rating : '★ —'}</span>
                 <span class="text-slate-500">${comic.rating_count ? ' (' + comic.rating_count + ')' : ''}</span>
@@ -1694,7 +1705,7 @@
           ${changesNote}
           ${quarantineNote}
           <div class="mt-4 text-xs flex flex-wrap gap-3 text-slate-400">
-            <span>${comic.view_count || 0} views</span>
+            <span>${formatViews(comic.view_count)}</span>
             <span class="text-amber-300/90">${comic.avg_rating != null ? '★ ' + comic.avg_rating : 'No ratings'}${comic.rating_count ? ' (' + comic.rating_count + ')' : ''}</span>
             <span>${comic.comment_count || 0} comments</span>
           </div>
@@ -4270,7 +4281,8 @@
       }
 
       const viewsEl = document.getElementById('info-views');
-      if (viewsEl) viewsEl.textContent = `${comic.view_count || 0} views`;
+      if (viewsEl) viewsEl.textContent = formatViews(comic.view_count);
+      recordStoryView(comicId);
       const ratingBadge = document.getElementById('info-rating-badge');
       if (ratingBadge) {
         ratingBadge.textContent = formatStars(comic.avg_rating, comic.rating_count || 0);
@@ -4600,6 +4612,7 @@
         return;
       }
       readerComic = await res.json();
+      if (!options.fromEditor) recordStoryView(comicId);
 
       // fetch pages (full story, or the server sample when the story is paid)
       const pagesRes = await fetch(`/api/comics/${comicId}/pages`);

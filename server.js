@@ -14,6 +14,7 @@ const { planComicDetailUpdate } = require('./services/comic-details');
 const nextComic = require('./services/next-comic');
 const { resendCooldown } = require('./services/verification-cooldown');
 const notifications = require('./services/notifications');
+const viewCount = require('./services/view-count');
 const contactMessages = require('./services/contact-messages');
 const contactGuard = require('./services/contact-guard');
 const { bareHostRedirect } = require('./services/bare-host-redirect');
@@ -2022,11 +2023,7 @@ app.get('/api/comics/:id', (req, res) => {
   comic.library_access = !!(isOwner || isPurchaser);
   comic.purchased = !!(currentUser && userHasPurchasedAccess(currentUser.id, comic.id));
 
-  // Increment view count only for published public views
-  if (comic.status === 'published') {
-    db.prepare('UPDATE comics SET view_count = view_count + 1 WHERE id = ?').run(comic.id);
-  }
-  comic.view_count = (comic.view_count || 0) + 1;
+  comic.view_count = Number(comic.view_count) || 0;
 
   const pages = db.prepare('SELECT id, is_start FROM pages WHERE comic_id = ? ORDER BY id').all(comic.id);
   comic.pageCount = pages.length;
@@ -2060,6 +2057,23 @@ app.get('/api/comics/:id', (req, res) => {
   }
 
   res.json(comic);
+});
+
+app.post('/api/comics/:id/view', (req, res) => {
+  const comic = db.prepare('SELECT id, user_id, status, view_count FROM comics WHERE id = ?').get(req.params.id);
+  if (!comic) return res.status(404).json({ error: 'Comic not found' });
+  if (!userCanViewComic(req, comic)) {
+    return res.status(403).json({ error: 'Not available' });
+  }
+  const viewer = getCurrentUser(req);
+  if (!Array.isArray(req.session.viewedComicIds)) req.session.viewedComicIds = [];
+  let count = Number(comic.view_count) || 0;
+  if (viewCount.shouldCountView(comic, viewer, req.session.viewedComicIds)) {
+    db.prepare('UPDATE comics SET view_count = view_count + 1 WHERE id = ?').run(comic.id);
+    req.session.viewedComicIds.push(Number(comic.id));
+    count += 1;
+  }
+  res.json({ view_count: count });
 });
 
 // Ratings + comments for a story (and optional chapter via ?chapter_id=)
