@@ -3739,7 +3739,7 @@
       } else if (isOwner) {
         priceEl.textContent = 'Yours';
       } else {
-        priceEl.textContent = 'Free (limited ads)';
+        priceEl.textContent = 'Free';
       }
 
       const viewsEl = document.getElementById('info-views');
@@ -3990,19 +3990,13 @@
           openReader(comicId);
         };
       } else if (!price) {
-        // Free story (non-owner) - full access with limited platform ads
-        sampleBtn.style.display = '';
-        sampleBtn.textContent = 'Read Sample (first choice free)';
-        sampleBtn.onclick = () => {
-          closeComicInfo();
-          openReader(comicId);
-        };
-        purchaseBtn.textContent = 'Read Full Story';
+        sampleBtn.style.display = 'none';
+        if (tip) tip.style.display = 'none';
+        purchaseBtn.textContent = 'Start reading';
         purchaseBtn.onclick = () => {
           closeComicInfo();
           openReader(comicId);
         };
-        if (tip) tip.style.display = '';
       } else if (hasPurchased) {
         sampleBtn.style.display = 'none';
         if (tip) tip.style.display = 'none';
