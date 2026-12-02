@@ -2002,6 +2002,7 @@ app.get('/api/comics', (req, res) => {
       if (first && first.image_path) c.cover_image = first.image_path;
     }
     c.offline_copy_included = offlineDownload.offlineCopyIncluded(c) ? 1 : 0;
+    delete c.next_comic_id;
   });
   res.json(comics);
 });
