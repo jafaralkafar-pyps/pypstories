@@ -10,6 +10,7 @@ const multer = require('multer');
 const storageService = require('./services/storage');
 const credits = require('./services/credits');
 const offlineDownload = require('./services/offline-download');
+const { planComicDetailUpdate } = require('./services/comic-details');
 const notifications = require('./services/notifications');
 const contactMessages = require('./services/contact-messages');
 const contactGuard = require('./services/contact-guard');
@@ -2492,7 +2493,7 @@ app.post('/api/comics/:id', requireAuth, requireVerified, (req, res) => {
 
   let updates = [];
   let values = [];
-  let contentChanged = false;
+  const nextDetails = {};
 
   if (title !== undefined) {
     const titleCheck = validateContentText(title, {
@@ -2504,9 +2505,7 @@ app.post('/api/comics/:id', requireAuth, requireVerified, (req, res) => {
     if (!titleCheck.ok) {
       return res.status(400).json({ error: titleCheck.error, code: titleCheck.code });
     }
-    updates.push('title = ?');
-    values.push(titleCheck.text);
-    contentChanged = true;
+    nextDetails.title = titleCheck.text;
   }
   if (description !== undefined) {
     const descCheck = validateContentText(description, {
@@ -2516,14 +2515,10 @@ app.post('/api/comics/:id', requireAuth, requireVerified, (req, res) => {
     if (!descCheck.ok) {
       return res.status(400).json({ error: descCheck.error, code: descCheck.code });
     }
-    updates.push('description = ?');
-    values.push(descCheck.text);
-    contentChanged = true;
+    nextDetails.description = descCheck.text;
   }
   if (genre !== undefined) {
-    updates.push('genre = ?');
-    values.push(genre);
-    contentChanged = true;
+    nextDetails.genre = genre;
   }
   if (price !== undefined) {
     const price_cents = Math.max(0, Math.round(parseFloat(price) * 100));
@@ -2532,10 +2527,27 @@ app.post('/api/comics/:id', requireAuth, requireVerified, (req, res) => {
         error: `Full story / bundle minimum is $${(credits.FULL_STORY_MIN_CENTS / 100).toFixed(2)}. Chapters can be priced lower.`,
       });
     }
-    updates.push('price_cents = ?');
-    values.push(price_cents);
-    contentChanged = true;
+    nextDetails.price_cents = price_cents;
   }
+
+  const detailPlan = planComicDetailUpdate(comic, nextDetails);
+  if (detailPlan.fields.title !== undefined) {
+    updates.push('title = ?');
+    values.push(detailPlan.fields.title);
+  }
+  if (detailPlan.fields.description !== undefined) {
+    updates.push('description = ?');
+    values.push(detailPlan.fields.description);
+  }
+  if (detailPlan.fields.genre !== undefined) {
+    updates.push('genre = ?');
+    values.push(detailPlan.fields.genre);
+  }
+  if (detailPlan.fields.price_cents !== undefined) {
+    updates.push('price_cents = ?');
+    values.push(detailPlan.fields.price_cents);
+  }
+  const contentChanged = detailPlan.contentChanged;
 
   if (req.body.allow_download !== undefined) {
     let downloadChange;
@@ -2585,10 +2597,11 @@ app.post('/api/comics/:id/cover', requireAuth, requireVerified, uploadSingle('co
   const coverUrl = storageService.getPublicUrl(key);
 
   db.prepare('UPDATE comics SET cover_image = ? WHERE id = ?').run(coverUrl, comicId);
-  invalidateComicReviewOnEdit(comicId);
+  const reviewInvalidated = invalidateComicReviewOnEdit(comicId);
 
   const updated = db.prepare('SELECT * FROM comics WHERE id = ?').get(comicId);
   updated.price = updated.price_cents ? (updated.price_cents / 100).toFixed(2) : null;
+  updated.review_invalidated = reviewInvalidated;
   res.json(updated);
 });
 

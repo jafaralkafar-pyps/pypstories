@@ -1741,6 +1741,10 @@
 
     // === CREATE / EDIT ===
     let editingComicId = null;
+    let editorComic = null;
+    const REVIEW_LOCK_STATUSES = ['approved', 'published', 'submitted', 'in_review'];
+    const REVIEW_LOCK_WARNING = 'Changing the title, description, price, cover, or pages sends this story back to Draft and it needs review again.';
+    const REVIEW_RESET_MESSAGE = 'Saved. This story is a Draft again. Submit for Review when you\'re ready.';
     // Where to return when leaving the editor (not overwritten by preview reader)
     let viewBeforeEditor = 'my-comics';
 
@@ -1903,7 +1907,9 @@
       const statusEl = document.getElementById('editor-details-status');
       if (!titleInput || !priceInput) return;
 
+      const descInput = document.getElementById('editor-comic-desc');
       const title = titleInput.value.trim();
+      const description = descInput ? descInput.value.trim() : '';
       if (!title) return alert('Please enter a story title');
       if (title.length > 200) return alert('Title must be 200 characters or fewer');
 
@@ -1916,32 +1922,49 @@
       const price = parseFloat(val) || 0;
       if (price > 0 && price < 5.99) return alert('Full story / bundle minimum is $5.99 (or $0 free).');
 
+      const stored = editorComic || {};
+      const storedPriceCents = stored.price_cents != null
+        ? Number(stored.price_cents)
+        : Math.round((parseFloat(stored.price) || 0) * 100);
+      const payload = {};
+      if (title !== String(stored.title || '').trim()) payload.title = title;
+      if (description !== String(stored.description || '').trim()) payload.description = description;
+      if (Math.round(price * 100) !== storedPriceCents) payload.price = price;
+      if (Object.keys(payload).length === 0) {
+        if (statusEl) statusEl.textContent = 'No changes to save.';
+        return;
+      }
+      if (REVIEW_LOCK_STATUSES.includes(stored.status) && !confirm(REVIEW_LOCK_WARNING)) return;
+
       try {
         const res = await fetch(`/api/comics/${editingComicId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, price })
+          body: JSON.stringify(payload)
         });
         const updated = await res.json();
         if (!res.ok || updated.error) {
           return alert(updated.error || 'Failed to update story details');
         }
         titleInput.value = updated.title || title;
+        if (descInput) descInput.value = updated.description || '';
         priceInput.value = updated.price ? parseFloat(updated.price).toFixed(2) : '0.00';
         if (updated.review_invalidated) {
-          alert('Saved. Because this story was live or approved, it is now a Draft again. Submit for Review before it can be published.');
+          showToast(REVIEW_RESET_MESSAGE, 'info');
         }
         if (statusEl) {
           statusEl.textContent = updated.review_invalidated
-            ? 'Saved — now Draft; Submit for Review to go live.'
-            : 'Title & price saved.';
+            ? REVIEW_RESET_MESSAGE
+            : 'Details saved.';
           statusEl.classList.remove('text-slate-500');
           statusEl.classList.add('text-emerald-400');
-          setTimeout(() => {
-            statusEl.textContent = '0 = Free • ≥$5.99 = full story/bundle • chapters for smaller prices';
-            statusEl.classList.add('text-slate-500');
-            statusEl.classList.remove('text-emerald-400');
-          }, 4000);
+          if (!updated.review_invalidated) {
+            setTimeout(() => {
+              statusEl.textContent = '0 = Free • ≥$5.99 = full story/bundle • chapters for smaller prices';
+              statusEl.classList.add('text-slate-500');
+              statusEl.classList.remove('text-emerald-400');
+            }, 4000);
+          }
         }
         // reload for full consistency (lists, etc.)
         await loadEditor(editingComicId);
@@ -1997,6 +2020,9 @@
           showToast(problem, 'error');
           return;
         }
+        if (editorComic && REVIEW_LOCK_STATUSES.includes(editorComic.status) && !confirm(REVIEW_LOCK_WARNING)) {
+          return;
+        }
 
         // Local preview at fixed thumbnail size
         const localUrl = URL.createObjectURL(file);
@@ -2020,9 +2046,10 @@
             return;
           }
           updateEditorCoverPreview(data.cover_image);
-          if (status) status.textContent = 'Cover saved — full image shown on Browse (3:2 works best).';
+          if (data.review_invalidated) showToast(REVIEW_RESET_MESSAGE, 'info');
           coverBtn.textContent = 'Change Cover';
           coverBtn.disabled = false;
+          await loadEditor(comicId);
         } catch (e) {
           console.error(e);
           if (status) status.textContent = 'Upload failed';
@@ -2036,7 +2063,12 @@
       const res = await fetch(`/api/comics/${comicId}`);
       const comic = await res.json();
       
+      editorComic = comic;
       const titleInput = document.getElementById('editor-comic-title');
+      const descInput = document.getElementById('editor-comic-desc');
+      if (descInput) descInput.value = comic.description || '';
+      const reviewNote = document.getElementById('editor-review-note');
+      if (reviewNote) reviewNote.classList.toggle('hidden', !REVIEW_LOCK_STATUSES.includes(comic.status));
       if (titleInput) {
         titleInput.value = comic.title || '';
         titleInput.onkeydown = (e) => {

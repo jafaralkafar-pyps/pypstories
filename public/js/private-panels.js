@@ -64,9 +64,14 @@
               <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                 <span class="text-slate-400">Price:</span>
                 <input id="editor-comic-price" type="text" placeholder="0 or 4.99" class="w-16 sm:w-20 bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5 text-xs">
-                <button type="button" onclick="saveComicDetails()" class="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-500 rounded text-xs">Save title &amp; price</button>
+                <button type="button" onclick="saveComicDetails()" class="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-500 rounded text-xs">Save details</button>
               </div>
+              <label for="editor-comic-desc" class="block mt-2 text-xs text-slate-400">Description</label>
+              <textarea id="editor-comic-desc" maxlength="5000" rows="4"
+                        class="w-full max-w-xl mt-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100"></textarea>
+              <p class="text-[10px] text-slate-500 mt-1">Basic formatting: **bold** and *italic*</p>
               <div id="editor-details-status" class="text-[9px] text-slate-500 mt-0.5">0 = Free • ≥$5.99 = full story/bundle • chapters for smaller prices</div>
+              <p id="editor-review-note" class="hidden text-[11px] text-amber-300 mt-2 max-w-xl">Changing the title, description, price, cover, or pages sends this story back to Draft and it needs review again.</p>
               <label class="mt-3 flex items-start gap-2 text-xs text-slate-300 max-w-xl">
                 <input id="editor-allow-download" type="checkbox" class="mt-0.5 accent-blue-600">
                 <span>Allow buyers to download an offline copy</span>
