@@ -2686,54 +2686,56 @@
       const widget = document.createElement('div');
       widget.className = 'fixed inset-0 bg-black/70 flex items-center justify-center z-[9999]';
       widget.innerHTML = `
-        <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-lg w-full mx-4" onclick="event.stopImmediatePropagation()">
-          <h3 class="text-xl font-semibold mb-2">Add Pages</h3>
-          <div id="page-upload-hint" class="text-xs text-slate-400 mb-4">${escapeHtml(pageHint)}</div>
-          
-          <!-- Drag & Drop Zone (multi) -->
-          <div id="drop-zone" class="border-2 border-dashed border-blue-500 rounded-2xl p-8 text-center mb-3 cursor-pointer hover:bg-slate-800 transition">
-            <div class="text-4xl mb-2">📁</div>
-            <div class="font-medium">Drag & drop images here</div>
-            <div class="text-sm text-slate-400">or click to browse (multiple files OK)</div>
-            <input type="file" id="page-file-input" accept="${escapeHtml(pageAccept)}" multiple class="hidden">
-          </div>
-          <p id="page-upload-message" class="hidden text-xs text-red-300 mb-3" role="status"></p>
-
-          <!-- Selected files preview list (for multi) -->
-          <div id="selected-list" class="hidden mb-3 max-h-36 overflow-auto border border-slate-800 rounded-xl p-2 text-xs space-y-1 bg-slate-950"></div>
-
-          <!-- Title controls -->
-          <div class="mb-3">
-            <label class="text-xs text-slate-400">Title prefix (optional)</label>
-            <input id="page-title-prefix" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1" placeholder="e.g. Chapter 1 - ">
-            <div class="flex items-center gap-2 mt-1.5">
-              <input type="checkbox" id="use-filenames" class="accent-blue-600" checked>
-              <label for="use-filenames" class="text-xs text-slate-400">Use filenames as titles (great for bulk)</label>
-            </div>
-          </div>
-
-          <!-- Single-file extras (hidden when multi) -->
-          <div id="single-extras">
+        <div id="add-pages-panel" class="bg-slate-900 border border-slate-700 rounded-3xl max-w-lg w-full mx-4">
+          <div class="add-pages-pin p-4 sm:p-6 pb-2">
+            <h3 class="text-xl font-semibold mb-2">Add Pages</h3>
+            <div id="page-upload-hint" class="text-xs text-slate-400 mb-3">${escapeHtml(pageHint)}</div>
             <div class="mb-3">
-              <label class="text-xs text-slate-400">Page text / caption (optional)</label>
-              <textarea id="page-text" rows="2" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1" placeholder="Describe this page..."></textarea>
+              <label class="text-xs text-slate-400">Title prefix (optional)</label>
+              <input id="page-title-prefix" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1" placeholder="e.g. Chapter 1 - ">
+              <div id="use-filenames-row" class="flex items-center gap-2 mt-1.5">
+                <input type="checkbox" id="use-filenames" class="accent-blue-600" checked>
+                <label for="use-filenames" class="text-xs text-slate-400">Use filenames as titles (great for bulk)</label>
+              </div>
             </div>
-            <div class="flex items-center gap-2 mb-4">
-              <input type="checkbox" id="make-start" class="accent-blue-600">
-              <label for="make-start" class="text-sm">Make this the starting page</label>
+            <div id="single-extras">
+              <div class="mb-3">
+                <label class="text-xs text-slate-400">Page text / caption (optional)</label>
+                <textarea id="page-text" rows="2" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1" placeholder="Describe this page..."></textarea>
+              </div>
+              <div class="flex items-center gap-2 mb-3">
+                <input type="checkbox" id="make-start" class="accent-blue-600">
+                <label for="make-start" class="text-sm">Make this the starting page</label>
+              </div>
             </div>
+            <p id="multi-file-hint" class="hidden text-xs text-slate-400 mb-3">Multiple images use each filename as the page title. The starting page stays as it is.</p>
+            <div id="drop-zone" class="border-2 border-dashed border-blue-500 rounded-2xl p-4 text-center cursor-pointer hover:bg-slate-800 transition">
+              <div class="text-3xl mb-1">📁</div>
+              <div class="font-medium">Drag & drop images here</div>
+              <div class="text-sm text-slate-400">or click to browse (multiple files OK)</div>
+            </div>
+            <input type="file" id="page-file-input" accept="${escapeHtml(pageAccept)}" multiple class="hidden">
+            <p id="page-upload-message" class="hidden text-xs text-red-300 mt-2" role="status"></p>
           </div>
-
-          <div class="flex gap-3">
-            <button id="cancel-page" class="flex-1 py-2 border border-slate-700 rounded-2xl text-sm">Cancel</button>
-            <button id="upload-page" class="flex-1 py-2 bg-blue-600 hover:bg-blue-500 rounded-2xl text-sm font-medium">Add Page(s)</button>
+          <div id="selected-list" class="add-pages-scroll hidden mx-4 sm:mx-6 border border-slate-800 rounded-xl p-2 text-xs space-y-1 bg-slate-950"></div>
+          <div class="add-pages-pin p-4 sm:p-6 pt-3">
+            <div id="upload-progress" class="hidden mb-3">
+              <div id="upload-progress-track"><div id="upload-progress-bar"></div></div>
+              <p id="upload-progress-label" class="text-xs text-slate-400 mt-1"></p>
+            </div>
+            <div class="flex gap-3">
+              <button type="button" id="cancel-page" class="flex-1 py-2 border border-slate-700 rounded-2xl text-sm">Cancel</button>
+              <button type="button" id="upload-page" class="flex-1 py-2 bg-blue-600 hover:bg-blue-500 rounded-2xl text-sm font-medium">Add Page(s)</button>
+            </div>
+            <div class="text-[10px] text-center text-slate-500 mt-2">Tip: For large stories, upload in batches of ~10-20 images.</div>
           </div>
-          <div class="text-[10px] text-center text-slate-500 mt-2">Tip: For large stories, upload in batches of ~10-20 images.</div>
         </div>
       `;
 
       document.body.appendChild(widget);
       widget.style.zIndex = '99999';
+      const addPagesPanel = widget.querySelector('#add-pages-panel');
+      if (addPagesPanel) addPagesPanel.addEventListener('click', function (event) { event.stopImmediatePropagation(); });
 
       const dropZone = widget.querySelector('#drop-zone');
       const fileInput = widget.querySelector('#page-file-input');
@@ -2746,27 +2748,29 @@
       const cancelBtn = widget.querySelector('#cancel-page');
       const uploadBtn = widget.querySelector('#upload-page');
       const pageMessage = widget.querySelector('#page-upload-message');
+      const useFilenamesRow = widget.querySelector('#use-filenames-row');
+      const multiHint = widget.querySelector('#multi-file-hint');
+      const progressWrap = widget.querySelector('#upload-progress');
+      const progressBar = widget.querySelector('#upload-progress-bar');
+      const progressLabel = widget.querySelector('#upload-progress-label');
 
       let selectedFiles = [];
 
       function updateSelectedUI() {
+        const multi = selectedFiles.length > 1;
         if (selectedFiles.length === 0) {
           selectedList.classList.add('hidden');
           selectedList.innerHTML = '';
           singleExtras.style.display = '';
-          dropZone.innerHTML = `
-            <div class="text-4xl mb-2">📁</div>
-            <div class="font-medium">Drag & drop images here</div>
-            <div class="text-sm text-slate-400">or click to browse (multiple files OK)</div>
-          `;
+          if (useFilenamesRow) useFilenamesRow.style.display = '';
+          if (multiHint) multiHint.classList.add('hidden');
           return;
         }
 
-        // Multi mode UI
-        singleExtras.style.display = selectedFiles.length > 1 ? 'none' : '';
-        if (useFilenamesCb && useFilenamesCb.parentElement) {
-          useFilenamesCb.parentElement.style.display = selectedFiles.length > 1 ? 'none' : '';
-        }
+        // Multi mode hides filename toggle, caption, and starting-page. Bulk uses filenames.
+        singleExtras.style.display = multi ? 'none' : '';
+        if (useFilenamesRow) useFilenamesRow.style.display = multi ? 'none' : '';
+        if (multiHint) multiHint.classList.toggle('hidden', !multi);
         selectedList.classList.remove('hidden');
         selectedList.innerHTML = '';
 
@@ -2880,18 +2884,56 @@
         const prefix = (prefixInput.value || '').trim();
         const useFilenames = useFilenamesCb.checked;
 
-        uploadBtn.textContent = `Uploading ${selectedFiles.length}...`;
+        uploadBtn.textContent = 'Uploading…';
         uploadBtn.disabled = true;
+        cancelBtn.disabled = true;
 
-        async function parseJsonSafe(res) {
-          const text = await res.text();
-          if (!text) return {};
-          try { return JSON.parse(text); } catch (_) {
-            return { error: text.slice(0, 200) || `HTTP ${res.status}` };
+        function showUploadProgress(pct) {
+          const percent = Math.max(0, Math.min(100, Math.round(pct)));
+          const count = selectedFiles.length;
+          const index = Math.min(count, Math.max(1, Math.ceil((percent / 100) * count)));
+          if (progressWrap) progressWrap.classList.remove('hidden');
+          if (progressBar) progressBar.style.width = percent + '%';
+          if (progressLabel) {
+            progressLabel.textContent = 'Uploading ' + index + ' of ' + count + ' · ' + percent + '%';
           }
         }
 
+        function resetUploadButton() {
+          uploadBtn.textContent = 'Add Page(s)';
+          uploadBtn.disabled = false;
+          cancelBtn.disabled = false;
+          if (progressWrap) progressWrap.classList.add('hidden');
+          if (progressBar) progressBar.style.width = '0';
+        }
+
+        function postForm(url, form) {
+          return new Promise(function (resolve, reject) {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', url);
+            xhr.withCredentials = true;
+            if (xhr.upload) {
+              xhr.upload.onprogress = function (event) {
+                if (event.lengthComputable && event.total > 0) showUploadProgress((event.loaded / event.total) * 100);
+              };
+            }
+            xhr.onload = function () {
+              const text = xhr.responseText || '';
+              let data = {};
+              if (text) {
+                try { data = JSON.parse(text); }
+                catch (_) { data = { error: text.slice(0, 200) || ('HTTP ' + xhr.status) }; }
+              }
+              resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: data });
+            };
+            xhr.onerror = function () { reject(new Error('network or browser error')); };
+            xhr.onabort = function () { reject(new Error('upload aborted')); };
+            xhr.send(form);
+          });
+        }
+
         try {
+          showUploadProgress(0);
           // Single file: rich endpoint (title, caption, start page)
           if (selectedFiles.length === 1) {
             const fileName = fileBaseName(selectedFiles[0].name);
@@ -2908,18 +2950,13 @@
             singleForm.append('text_content', (textArea && textArea.value || '').trim());
             singleForm.append('is_start', (makeStart && makeStart.checked) ? '1' : '0');
 
-            const res = await fetch(`/api/comics/${editingComicId}/pages`, {
-              method: 'POST',
-              body: singleForm,
-              credentials: 'same-origin'
-            });
-            const page = await parseJsonSafe(res);
+            const res = await postForm(`/api/comics/${editingComicId}/pages`, singleForm);
+            const page = res.data;
             if (!res.ok || page.error) {
               const uploadError = page.error || `Upload failed (HTTP ${res.status}).`;
               setUploadMessage(pageMessage, uploadError);
               showToast(uploadError, 'error');
-              uploadBtn.textContent = 'Add Page(s)';
-              uploadBtn.disabled = false;
+              resetUploadButton();
               return;
             }
             widget.remove();
@@ -2937,19 +2974,14 @@
           selectedFiles.forEach(f => form.append('images', f));
           if (prefix) form.append('title_prefix', prefix);
 
-          const res = await fetch(`/api/comics/${editingComicId}/pages/bulk`, {
-            method: 'POST',
-            body: form,
-            credentials: 'same-origin'
-          });
-          const data = await parseJsonSafe(res);
+          const res = await postForm(`/api/comics/${editingComicId}/pages/bulk`, form);
+          const data = res.data;
 
           if (!res.ok || data.error) {
             const uploadError = data.error || `Upload failed (HTTP ${res.status}).`;
             setUploadMessage(pageMessage, uploadError);
             showToast(uploadError, 'error');
-            uploadBtn.textContent = 'Add Page(s)';
-            uploadBtn.disabled = false;
+            resetUploadButton();
             return;
           }
           widget.remove();
@@ -2965,8 +2997,7 @@
             '. Check that you are logged in and try again.';
           setUploadMessage(pageMessage, uploadError);
           showToast(uploadError, 'error');
-          uploadBtn.textContent = 'Add Page(s)';
-          uploadBtn.disabled = false;
+          resetUploadButton();
         }
       };
 

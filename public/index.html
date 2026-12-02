@@ -263,6 +263,27 @@
     #pyp-page-banner .banner-action { background: #fff; color: #0f172a; font-weight: 600; }
     #pyp-page-banner .banner-dismiss { background: transparent; color: inherit; }
 
+    #add-pages-panel {
+      display: flex;
+      flex-direction: column;
+      max-height: 90vh;
+      overflow: hidden;
+    }
+    #add-pages-panel .add-pages-pin { flex-shrink: 0; }
+    #add-pages-panel .add-pages-scroll {
+      min-height: 0;
+      overflow-y: auto;
+      flex: 1 1 auto;
+      max-height: 38vh;
+    }
+    #upload-progress-track {
+      height: 0.375rem;
+      background: #1e293b;
+      border-radius: 9999px;
+      overflow: hidden;
+    }
+    #upload-progress-bar { height: 100%; width: 0; background: #2563eb; }
+
     /* ——— Story Details modal: always fit viewport; body scrolls; actions + header pinned ——— */
     #comic-info-modal {
       display: none;
