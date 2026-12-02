@@ -2070,10 +2070,11 @@ app.post('/api/comics/:id/view', (req, res) => {
     return res.status(403).json({ error: 'Not available' });
   }
   const viewer = getCurrentUser(req);
-  if (!Array.isArray(req.session.viewedComicIds)) req.session.viewedComicIds = [];
+  const plan = viewCount.viewSessionPlan(comic, viewer, req.session);
   let count = Number(comic.view_count) || 0;
-  if (viewCount.shouldCountView(comic, viewer, req.session.viewedComicIds)) {
+  if (plan.count) {
     db.prepare('UPDATE comics SET view_count = view_count + 1 WHERE id = ?').run(comic.id);
+    if (!Array.isArray(req.session.viewedComicIds)) req.session.viewedComicIds = [];
     req.session.viewedComicIds.push(Number(comic.id));
     count += 1;
   }

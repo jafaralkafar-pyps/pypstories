@@ -16,4 +16,12 @@ function shouldCountView(comic, viewer, sessionViewedIds) {
   return true;
 }
 
-module.exports = { shouldCountView };
+function viewSessionPlan(comic, viewer, session) {
+  const seen = session && Array.isArray(session.viewedComicIds) ? session.viewedComicIds : [];
+  return {
+    count: shouldCountView(comic, viewer, seen),
+    seen,
+  };
+}
+
+module.exports = { shouldCountView, viewSessionPlan };
