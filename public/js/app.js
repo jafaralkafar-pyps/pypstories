@@ -9,6 +9,7 @@
     let currentComicId = null;
     let currentPages = [];
     let currentReaderPage = null;
+    let readerFromEditor = false;
     let allComics = [];
     let previousView = 'home'; // for restoring after reader or editor
     let catalogMode = 'home'; // 'home' (hero) or 'browse' (no hero)
@@ -4041,6 +4042,7 @@
 
     async function openReader(comicId, options = {}) {
       comicId = Number(comicId);
+      readerFromEditor = !!options.fromEditor;
 
       if (options.fromEditor) {
         // Preview from editor: return to editor on close, don't clobber viewBeforeEditor
@@ -4229,6 +4231,7 @@
         end.className = 'text-center py-2 text-emerald-400 text-sm';
         end.textContent = '— The End —';
         choicesContainer.appendChild(end);
+        appendEndingCard(choicesContainer);
         return;
       }
 
@@ -4431,6 +4434,41 @@
       if (typeof window.ensurePrivatePanels === 'function') window.ensurePrivatePanels();
       const modal = document.getElementById('credits-modal');
       if (modal) modal.classList.add('hidden');
+    }
+
+    function appendEndingCard(container) {
+      const card = document.createElement('div');
+      card.className = 'mt-3 mx-auto w-full max-w-sm p-3 border border-slate-700 rounded-2xl bg-slate-950 flex flex-col gap-2';
+      const primary = 'w-full py-2.5 rounded-2xl bg-white text-slate-900 text-sm font-medium';
+      const secondary = 'w-full py-2.5 rounded-2xl border border-slate-600 hover:bg-slate-800 text-sm';
+
+      function addButton(label, className, onClick) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = className;
+        button.textContent = label;
+        button.addEventListener('click', onClick);
+        card.appendChild(button);
+      }
+
+      addButton('Read again', readerFromEditor ? primary : secondary, () => restartStory());
+      if (!readerFromEditor) {
+        addButton('Rate this story', secondary, async () => {
+          const comicId = readerComic && readerComic.id;
+          closeReader();
+          if (!comicId) return;
+          await showComicInfo(comicId);
+          const stars = document.getElementById('info-star-buttons');
+          const scroll = document.getElementById('comic-info-scroll');
+          if (!stars || !scroll) return;
+          scroll.scrollTop += stars.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+        });
+        addButton('Find another story', secondary, () => {
+          closeReader();
+          showBrowse();
+        });
+      }
+      container.appendChild(card);
     }
 
     function restartStory() {
