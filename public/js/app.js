@@ -1540,10 +1540,18 @@
       return count === 1 ? '1 view' : (count + ' views');
     }
 
-    function recordStoryView(comicId) {
+    async function recordStoryView(comicId) {
       const id = Number(comicId);
-      if (!id) return;
-      fetch('/api/comics/' + id + '/view', { method: 'POST' }).catch(function () {});
+      if (!id) return null;
+      try {
+        const res = await fetch('/api/comics/' + id + '/view', { method: 'POST' });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const count = Number(data.view_count);
+        return Number.isFinite(count) ? count : null;
+      } catch (e) {
+        return null;
+      }
     }
 
     function storyOffersOfflineCopy(comic) {
@@ -4318,7 +4326,11 @@
 
       const viewsEl = document.getElementById('info-views');
       if (viewsEl) viewsEl.textContent = formatViews(comic.view_count);
-      recordStoryView(comicId);
+      recordStoryView(comicId).then((counted) => {
+        if (counted == null || infoModalComicId !== comicId) return;
+        const el = document.getElementById('info-views');
+        if (el) el.textContent = formatViews(counted);
+      });
       const ratingBadge = document.getElementById('info-rating-badge');
       if (ratingBadge) {
         ratingBadge.textContent = formatStars(comic.avg_rating, comic.rating_count || 0);
