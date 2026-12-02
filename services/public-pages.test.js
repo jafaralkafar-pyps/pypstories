@@ -261,6 +261,15 @@ async function main() {
     assert.strictEqual(browse.status, 200);
     assert.ok(browse.body.includes('id="comics-grid"'));
 
+    const myStories = await request(server, '/my-stories');
+    assert.strictEqual(myStories.status, 200);
+    assert.ok(myStories.body.includes('id="comics-grid"'));
+    const myStoriesComic = await request(server, '/my-stories?comic=13');
+    assert.strictEqual(myStoriesComic.status, 200);
+    assert.ok(myStoriesComic.body.includes('id="comics-grid"'));
+    const myStoriesExtra = await request(server, '/my-stories/nope');
+    assert.strictEqual(myStoriesExtra.status, 404);
+
     const reset = await request(server, '/reset-password?token=abc');
     assert.strictEqual(reset.status, 200);
     assert.ok(reset.body.includes('id="comics-grid"'));

@@ -119,6 +119,8 @@ async function main() {
     const paths = [
       '/',
       '/browse',
+      '/my-stories',
+      '/my-stories?comic=13',
       '/verify',
       '/reset-password',
       '/search/ada',

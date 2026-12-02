@@ -36,7 +36,7 @@ function send(db, actor, extra) {
 function testSchema() {
   const db = baseDb();
   const cols = db.prepare('PRAGMA table_info(notifications)').all().map((col) => col.name);
-  ['id', 'user_id', 'title', 'body', 'link_url', 'created_at', 'read_at'].forEach((name) => {
+  ['id', 'user_id', 'title', 'body', 'link_url', 'comic_id', 'created_at', 'read_at'].forEach((name) => {
     assert.ok(cols.includes(name), name);
   });
   const index = db.prepare(`
@@ -138,6 +138,7 @@ function testPlainTextRendering() {
       listeners: {},
       appendChild(child) { this.children.push(child); return child; },
       addEventListener(name, fn) { this.listeners[name] = fn; },
+      closest(sel) { return this.tag === sel ? this : null; },
     };
   }
   global.document = { createElement: make };
@@ -192,6 +193,78 @@ function testPlainTextRendering() {
   const accountUi = app.slice(start, end);
   assert.ok(!accountUi.includes('innerHTML'));
   assert.ok(accountUi.includes('textContent'));
+  assert.ok(!src.includes('onclick='));
+
+  const rejected = [
+    'javascript:alert(1)',
+    '//evil',
+    '/\\evil',
+    '/story/../admin',
+    '/story/1/%2e%2e/admin',
+    '/my-stories?comic=0',
+  ];
+  rejected.forEach((href) => {
+    assert.strictEqual(ui.isSystemPath(href), false, href);
+    const card = ui.renderNotice({ title: 'T', body: 'B', link_url: href, unread: true }, {});
+    assert.ok(!card.children.some((child) => child.tag === 'a'), href);
+  });
+  assert.strictEqual(ui.isSystemPath('https://evil.example'), false);
+  const externalEvil = ui.renderNotice({
+    title: 'T',
+    body: 'B',
+    link_url: 'https://evil.example',
+    unread: true,
+  }, {});
+  const evilLink = externalEvil.children.find((child) => child.tag === 'a');
+  assert.ok(evilLink);
+  assert.strictEqual(evilLink.textContent, 'https://evil.example');
+  assert.strictEqual(evilLink.target, '_blank');
+  assert.notStrictEqual(evilLink.textContent, 'View story');
+  assert.notStrictEqual(evilLink.textContent, 'Open in My Stories');
+
+  let opened = '';
+  let reads = 0;
+  const mine = ui.renderNotice({
+    title: 'Your story was approved',
+    body: 'Open it',
+    link_url: '/my-stories?comic=13',
+    unread: true,
+  }, {
+    onRead: () => { reads += 1; },
+    onOpen: (href) => { opened = href; },
+  });
+  const myLink = mine.children.find((child) => child.tag === 'a');
+  assert.strictEqual(myLink.href, '/my-stories?comic=13');
+  assert.strictEqual(myLink.textContent, 'Open in My Stories');
+  assert.strictEqual(myLink.target, '');
+  myLink.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(reads, 1);
+  assert.strictEqual(opened, '/my-stories?comic=13');
+
+  opened = '';
+  const story = ui.renderNotice({
+    title: '"Demo" is live',
+    body: 'Live',
+    link_url: '/story/4/demo',
+    unread: false,
+  }, { onOpen: (href) => { opened = href; } });
+  const storyLink = story.children.find((child) => child.tag === 'a');
+  assert.strictEqual(storyLink.textContent, 'View story');
+  storyLink.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(opened, '/story/4/demo');
+
+  opened = '';
+  const mark = ui.renderNotice({
+    title: 'T',
+    body: 'B',
+    link_url: '/my-stories?comic=8',
+    unread: true,
+  }, {
+    onRead: () => { reads += 1; },
+    onOpen: (href) => { opened = href; },
+  });
+  mark.children.find((child) => child.tag === 'button').listeners.click({ stopPropagation() {} });
+  assert.strictEqual(opened, '');
   console.log('PASS notices render as plain text with https links only');
 }
 
@@ -213,15 +286,124 @@ function testSystemNotification() {
     title: 'Your story was approved',
     body: '"Demo" passed review. Go to My Stories and click Publish to make it live.',
     link_url: 'https://example.com/should-not-stick',
+    comic_id: 4,
   });
   assert.strictEqual(row.user_id, 2);
   assert.strictEqual(row.link_url, null);
+  assert.strictEqual(row.comic_id, null);
   assert.strictEqual(row.unread, true);
   assert.strictEqual(row.title, 'Your story was approved');
   const listed = notices.listForUser(db, 2);
   assert.strictEqual(listed.unread_count, 1);
   assert.strictEqual(listed.notifications[0].id, row.id);
-  console.log('PASS system notices skip the admin check and never set a link');
+
+  const plain = notices.createSystemNotification(db, 2, {
+    title: 'No story',
+    body: 'Still a notice',
+  });
+  assert.strictEqual(plain.link_url, null);
+  assert.strictEqual(plain.comic_id, null);
+
+  const rejected = [
+    'javascript:alert(1)',
+    'https://evil.example/story',
+    '//evil',
+    '/\\evil',
+    '/story/../admin',
+  ];
+  rejected.forEach((href) => {
+    assert.strictEqual(notices.isSystemStoryLink(href), false, href);
+    const saved = notices.createSystemNotification(db, 2, {
+      title: 'Rejected',
+      body: 'No link',
+      link_url: href,
+      comic_id: 4,
+    });
+    assert.strictEqual(saved.link_url, null, href);
+    assert.strictEqual(saved.comic_id, null, href);
+  });
+
+  const approved = notices.storyNoticeTarget('approved', { id: 4, title: 'Demo' });
+  assert.deepStrictEqual(approved, { comicId: 4, linkUrl: '/my-stories?comic=4' });
+  const published = notices.storyNoticeTarget('published', { id: 4, title: 'Demo Path' });
+  assert.strictEqual(published.linkUrl, '/story/4/demo-path');
+  const saved = notices.createSystemNotification(db, 2, {
+    title: '"Demo Path" is live',
+    body: 'Readers can now find it on Browse and at your share link.',
+    comic_id: published.comicId,
+    link_url: published.linkUrl,
+  });
+  assert.strictEqual(saved.link_url, '/story/4/demo-path');
+  assert.strictEqual(saved.comic_id, 4);
+
+  const mismatched = notices.createSystemNotification(db, 2, {
+    title: 'Mismatch',
+    body: 'Wrong story',
+    comic_id: 9,
+    link_url: '/my-stories?comic=4',
+  });
+  assert.strictEqual(mismatched.link_url, null);
+  assert.strictEqual(mismatched.comic_id, null);
+  console.log('PASS system notices set a validated relative link only');
+}
+
+function testBackfill() {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY,
+      username TEXT,
+      email TEXT
+    );
+    CREATE TABLE comics (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER,
+      title TEXT
+    );
+    CREATE TABLE notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      link_url TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      read_at TEXT
+    );
+  `);
+  db.prepare('INSERT INTO users (id, username, email) VALUES (2, ?, ?)').run('Reader', 'reader@example.com');
+  db.prepare('INSERT INTO comics (id, user_id, title) VALUES (4, 2, ?)').run('Demo');
+  db.prepare('INSERT INTO comics (id, user_id, title) VALUES (5, 2, ?)').run('Twin');
+  db.prepare('INSERT INTO comics (id, user_id, title) VALUES (6, 2, ?)').run('Twin');
+  db.prepare('INSERT INTO comics (id, user_id, title) VALUES (7, 2, ?)').run('Live One');
+  const insert = db.prepare('INSERT INTO notifications (user_id, title, body, link_url) VALUES (2, ?, ?, ?)');
+  insert.run(
+    'Your story was approved',
+    '"Demo" passed review. Go to My Stories and click Publish to make it live.',
+    null
+  );
+  insert.run('Changes requested for "Twin"', 'Update the story and submit it for review again.', null);
+  insert.run('"Live One" is live', 'Readers can now find it on Browse and at your share link.', null);
+  insert.run('"Live One" was sent back', 'Update the story and submit it for review again.', null);
+  insert.run('Admin note', 'Leave this https link alone.', 'https://example.com/admin');
+  insert.run('Hello', 'Not a story template', null);
+
+  db.exec('ALTER TABLE notifications ADD COLUMN comic_id INTEGER');
+  assert.strictEqual(notices.backfillStoryNoticeLinks(db), 3);
+  assert.strictEqual(notices.backfillStoryNoticeLinks(db), 0);
+  notices.ensureNotificationsTable(db);
+  const rows = db.prepare('SELECT title, link_url, comic_id FROM notifications ORDER BY id').all();
+  assert.strictEqual(rows[0].link_url, '/my-stories?comic=4');
+  assert.strictEqual(rows[0].comic_id, 4);
+  assert.strictEqual(rows[1].link_url, null);
+  assert.strictEqual(rows[1].comic_id, null);
+  assert.strictEqual(rows[2].link_url, '/story/7/live-one');
+  assert.strictEqual(rows[2].comic_id, 7);
+  assert.strictEqual(rows[3].link_url, '/my-stories?comic=7');
+  assert.strictEqual(rows[3].comic_id, 7);
+  assert.strictEqual(rows[4].link_url, 'https://example.com/admin');
+  assert.strictEqual(rows[4].comic_id, null);
+  assert.strictEqual(rows[5].link_url, null);
+  console.log('PASS story notices backfill once and skip ambiguous titles');
 }
 
 function testNoEmail() {
@@ -236,6 +418,7 @@ function main() {
   testOwnRowsOnly();
   testPlainTextRendering();
   testSystemNotification();
+  testBackfill();
   testNoEmail();
   console.log('ALL PASS');
 }

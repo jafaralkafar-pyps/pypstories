@@ -60,7 +60,7 @@ function plainText(value, max) {
 }
 
 function isSpaPath(pathname) {
-  if (pathname === '/' || pathname === '/browse' || pathname === '/verify' || pathname === '/reset-password') {
+  if (pathname === '/' || pathname === '/browse' || pathname === '/my-stories' || pathname === '/verify' || pathname === '/reset-password') {
     return true;
   }
   if (!pathname.startsWith('/search/')) return false;

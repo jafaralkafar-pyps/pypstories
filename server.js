@@ -493,9 +493,12 @@ function notifyStoryOwner(comic, kind, notes) {
     return;
   }
   try {
+    const target = notifications.storyNoticeTarget(kind, comic);
     notifications.createSystemNotification(db, comic.user_id, {
       title: fitNoticeText(title, notifications.TITLE_MAX),
       body: fitNoticeText(body, notifications.BODY_MAX),
+      comic_id: target ? target.comicId : null,
+      link_url: target ? target.linkUrl : null,
     });
   } catch (err) {
     console.error('Story notice failed');
@@ -3390,7 +3393,7 @@ app.get('/api/pages/:id', (req, res) => {
 });
 
 // Unknown paths are a real 404. The app shell is only returned for /, /browse,
-// /search/:username, /verify, and /reset-password.
+// /my-stories, /search/:username, /verify, and /reset-password.
 app.use((req, res) => {
   publicPages.handleFallback(req, res, { db, publicDir, indexPath });
 });

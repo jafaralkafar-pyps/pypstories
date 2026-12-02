@@ -498,6 +498,17 @@
           refreshNoticeBadge();
         },
         onDismiss: () => card.remove(),
+        onOpen: (href) => {
+          const comicId = myStoriesComicId(href);
+          if (comicId) {
+            if (window.history && typeof window.history.pushState === 'function') {
+              window.history.pushState({}, document.title, href);
+            }
+            openMyStoriesFromLink(comicId);
+            return;
+          }
+          window.location.assign(href);
+        },
       });
       return card;
     }
@@ -1617,6 +1628,31 @@
       const origin = window.location.origin || '';
       input.value = origin + path;
       box.classList.remove('hidden');
+    }
+
+    function myStoriesComicId(href) {
+      const match = String(href || '').match(/^\/my-stories\?comic=([1-9]\d*)$/);
+      if (!match) return null;
+      const id = Number(match[1]);
+      return Number.isInteger(id) && id > 0 ? id : null;
+    }
+
+    async function openMyStoriesFromLink(comicId) {
+      if (!currentUser) {
+        showAuthModal('login');
+        return;
+      }
+      await showMyComics();
+      const id = Number(comicId);
+      if (!Number.isInteger(id) || id <= 0) return;
+      const grid = document.getElementById('my-comics-grid');
+      if (!grid) return;
+      grid.querySelectorAll('.pyp-story-highlight').forEach((el) => el.classList.remove('pyp-story-highlight'));
+      const card = grid.querySelector('.comic-card[data-comic-id="' + id + '"]');
+      if (!card) return;
+      if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center' });
+      card.classList.add('pyp-story-highlight');
+      setTimeout(() => card.classList.remove('pyp-story-highlight'), 2500);
     }
 
     // === MY COMICS ===
@@ -5274,8 +5310,10 @@
         infoShareCopy.addEventListener('click', () => copyFromInput('info-share-url', 'info-share-copy-status'));
       }
 
-      // Deep link: /?comic=123 → open Story Details
-      const deepComicRaw = urlParams.get('comic') || (pathParts[0] === 'story' && pathParts[1] ? pathParts[1] : null);
+      // Deep link: /?comic=123 → open Story Details. /my-stories?comic= opens My Stories.
+      const onMyStories = pathParts.length === 1 && pathParts[0] === 'my-stories';
+      const deepComicRaw = (!onMyStories && urlParams.get('comic'))
+        || (pathParts[0] === 'story' && pathParts[1] ? pathParts[1] : null);
       const deepComicId = deepComicRaw ? parseInt(deepComicRaw, 10) : NaN;
 
       // Show landing page by default (unless deep link or Stripe return)
@@ -5287,7 +5325,18 @@
         showHome();
       }
 
-      if (Number.isFinite(deepComicId) && deepComicId > 0) {
+      if (onMyStories) {
+        const linkedId = myStoriesComicId('/my-stories?comic=' + (urlParams.get('comic') || ''));
+        if (!currentUser) {
+          showAuthModal('login');
+        } else {
+          try {
+            await openMyStoriesFromLink(linkedId);
+          } catch (e) {
+            console.error('My Stories link failed', e);
+          }
+        }
+      } else if (Number.isFinite(deepComicId) && deepComicId > 0) {
         try {
           if (urlParams.get('start') === '1') {
             await openReader(deepComicId);
