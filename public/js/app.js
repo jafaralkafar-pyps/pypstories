@@ -1570,7 +1570,7 @@
         const coverAlt = String(comic.title || 'Story cover').replace(/"/g, '&quot;');
         const imgHtml = comic.cover_image 
           ? `<img src="${comic.cover_image}" class="w-full h-full object-contain bg-slate-950" alt="${coverAlt}">` 
-          : `<div class="h-full w-full bg-gradient-to-br from-slate-800 to-slate-900 flex items-center justify-center text-5xl opacity-40">ðŸ“–</div>`;
+          : `<div class="h-full w-full bg-gradient-to-br from-slate-800 to-slate-900 flex items-center justify-center text-5xl opacity-40">\u{1F4D6}</div>`;
 
         card.innerHTML = `
           <div class="relative bg-slate-950" style="height:7rem;">
@@ -2728,7 +2728,7 @@
         
         const thumb = page.image_path 
           ? `<img src="${page.image_path}" style="width:48px;height:48px;min-width:48px;" class="object-cover rounded-xl flex-shrink-0">`
-          : `<div style="width:48px;height:48px;min-width:48px;" class="bg-slate-900 rounded-xl flex items-center justify-center text-lg flex-shrink-0">ðŸ“„</div>`;
+          : `<div style="width:48px;height:48px;min-width:48px;" class="bg-slate-900 rounded-xl flex items-center justify-center text-lg flex-shrink-0">\u{1F4C4}</div>`;
 
         const choiceCount = page.choices ? page.choices.length : 0;
 
