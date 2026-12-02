@@ -1755,10 +1755,11 @@
         return;
       }
       if (!currentUser.email_verified) {
-        alert('Please verify your email address before creating stories.\nCheck your inbox and spam/junk folder, or use Resend verification email on the Log in screen.');
+        showToast('Please verify your email address before creating stories. Check your inbox and spam/junk folder, or use Resend verification email on the Log in screen.', 'error');
         return;
       }
       editingComicId = null;
+      editorComic = null;
 
       // Save previous for restore on Done
       rememberCurrentView();
@@ -1852,8 +1853,8 @@
       const genre = document.getElementById('comic-genre').value;
       const price = parseFloat(document.getElementById('comic-price').value) || 0;
 
-      if (!title) return alert('Please give your story a title');
-      if (price > 0 && price < 5.99) return alert('Full story / bundle minimum is $5.99 (or $0 free). Use chapters for smaller prices.');
+      if (!title) { showToast('Please give your story a title', 'error'); return; }
+      if (price > 0 && price < 5.99) { showToast('Full story / bundle minimum is $5.99 (or $0 free). Use chapters for smaller prices.', 'error'); return; }
 
       try {
         const res = await fetch('/api/comics', {
@@ -1864,7 +1865,8 @@
         const comic = await res.json();
 
         if (!res.ok || comic.error) {
-          return alert(comic.error || 'Failed to create story. Please try again.');
+          showToast(comic.error || 'Failed to create story. Please try again.', 'error');
+          return;
         }
 
         // Switch to editor
@@ -1877,7 +1879,7 @@
         await loadEditor(comic.id);
       } catch (err) {
         console.error(err);
-        alert('Failed to reach the server. Make sure you ran "npm start" and are viewing the site at http://localhost:3000 (not the file directly).');
+        showToast('Failed to reach the server. Make sure you ran "npm start" and are viewing the site at http://localhost:3000 (not the file directly).', 'error');
       }
     }
 
@@ -1911,17 +1913,18 @@
       const descInput = document.getElementById('editor-comic-desc');
       const title = titleInput.value.trim();
       const description = descInput ? descInput.value.trim() : '';
-      if (!title) return alert('Please enter a story title');
-      if (title.length > 200) return alert('Title must be 200 characters or fewer');
+      if (!title) { showToast('Please enter a story title', 'error'); return; }
+      if (title.length > 200) { showToast('Title must be 200 characters or fewer', 'error'); return; }
 
       let val = priceInput.value.trim().replace(/^\$/, '');
       // Check standard dollar format: integer or up to 2 decimal places (e.g. 10, 10.5, 10.50)
       if (!/^\d+(\.\d{1,2})?$/.test(val)) {
-        return alert('Please enter a valid dollar amount (e.g. 10 or 10.50)');
+        showToast('Please enter a valid dollar amount (e.g. 10 or 10.50)', 'error');
+        return;
       }
 
       const price = parseFloat(val) || 0;
-      if (price > 0 && price < 5.99) return alert('Full story / bundle minimum is $5.99 (or $0 free).');
+      if (price > 0 && price < 5.99) { showToast('Full story / bundle minimum is $5.99 (or $0 free).', 'error'); return; }
 
       const stored = editorComic || {};
       const storedPriceCents = stored.price_cents != null
@@ -1945,7 +1948,8 @@
         });
         const updated = await res.json();
         if (!res.ok || updated.error) {
-          return alert(updated.error || 'Failed to update story details');
+          showToast(updated.error || 'Failed to update story details', 'error');
+          return;
         }
         titleInput.value = updated.title || title;
         if (descInput) descInput.value = updated.description || '';
@@ -1971,7 +1975,7 @@
         await loadEditor(editingComicId);
       } catch (err) {
         console.error(err);
-        alert('Failed to update story details');
+        showToast('Failed to update story details', 'error');
       }
     }
 
@@ -2060,6 +2064,135 @@
       };
     }
 
+    function storyActionError(data, fallback) {
+      const issues = data && Array.isArray(data.issues) ? data.issues.slice(0, 5) : [];
+      const detail = issues.length ? ' ' + issues.join(' ') : '';
+      return ((data && data.error) || fallback) + detail;
+    }
+
+    async function flushStoryStructure() {
+      if (typeof window.__saveStoryStructure !== 'function') return true;
+      try {
+        return await window.__saveStoryStructure() !== false;
+      } catch (err) {
+        console.error(err);
+        return false;
+      }
+    }
+
+    async function submitStoryForReview(comicId) {
+      const flushed = await flushStoryStructure();
+      if (!flushed) {
+        showToast('Could not save choice labels before submit.', 'error');
+        return false;
+      }
+      const res = await fetch('/api/comics/' + comicId + '/submit', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(storyActionError(data, 'Could not submit for review.'), 'error');
+        return false;
+      }
+      showToast('Submitted for review. We\'ll send you a notice when it\'s approved.', 'success');
+      return true;
+    }
+
+    async function publishStoryNow(comicId) {
+      const res = await fetch('/api/comics/' + comicId + '/publish', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(storyActionError(data, 'Could not publish story.'), 'error');
+        return false;
+      }
+      showToast('Published! It\'s live on Browse.', 'success');
+      return true;
+    }
+
+    async function unpublishStoryNow(comicId) {
+      if (!confirm('Unpublish this story? It leaves Browse and becomes a Draft. Any later edits also require Submit for Review again before it can go live.')) {
+        return false;
+      }
+      const res = await fetch('/api/comics/' + comicId + '/unpublish', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Could not unpublish story.', 'error');
+        return false;
+      }
+      showToast('Unpublished. It\'s a Draft again.', 'info');
+      return true;
+    }
+
+    function renderEditorStatusBar(comic) {
+      const text = document.getElementById('editor-status-text');
+      const actions = document.getElementById('editor-status-actions');
+      if (!text || !actions || !comic) return;
+      const status = comic.status || 'draft';
+      text.replaceChildren();
+      actions.replaceChildren();
+      const lead = document.createElement('strong');
+      const addLead = (label, rest) => {
+        lead.textContent = label;
+        text.appendChild(lead);
+        if (rest) text.appendChild(document.createTextNode(rest));
+      };
+      if (status === 'submitted' || status === 'in_review') {
+        addLead('Submitted for review.', ' We\'ll send you a notice when it\'s approved.');
+      } else if (status === 'changes_requested') {
+        addLead('Changes requested.');
+        if (comic.review_notes) {
+          const notes = document.createElement('div');
+          notes.className = 'mt-1 whitespace-pre-wrap text-slate-300';
+          notes.textContent = comic.review_notes;
+          text.appendChild(notes);
+        }
+      } else if (status === 'quarantined') {
+        addLead('Quarantined.');
+        const note = document.createElement('div');
+        note.className = 'mt-1 text-red-300';
+        note.appendChild(document.createTextNode('Content filter flagged text. Edit titles, page text, or choice labels to remove disallowed language, then re-submit. See '));
+        const link = document.createElement('a');
+        link.href = '/content-policy.html';
+        link.className = 'underline';
+        link.textContent = 'Content Policy';
+        note.appendChild(link);
+        note.appendChild(document.createTextNode('.'));
+        text.appendChild(note);
+      } else if (status === 'approved') {
+        addLead('Approved.', ' Click Publish to make it live.');
+      } else if (status === 'published') {
+        addLead('Published.', ' Live on Browse. Editing the title, description, price, cover or pages sends it back to Draft for review.');
+      } else {
+        addLead('Draft.', ' Only you can see this story.');
+      }
+
+      const buttonClass = 'text-xs px-3 py-1.5 rounded-xl';
+      const addAction = (label, className, onClick) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = buttonClass + ' ' + className;
+        button.textContent = label;
+        button.addEventListener('click', onClick);
+        actions.appendChild(button);
+      };
+      addAction('Preview', 'border border-slate-600 hover:bg-slate-800', () => previewComic());
+      if (status === 'draft' || status === 'changes_requested') {
+        addAction('Submit for Review', 'bg-blue-600 hover:bg-blue-500', async () => {
+          if (await submitStoryForReview(comic.id)) await loadEditor(comic.id);
+        });
+      } else if (status === 'quarantined') {
+        addAction('Re-submit after fix', 'bg-blue-600 hover:bg-blue-500', async () => {
+          if (await submitStoryForReview(comic.id)) await loadEditor(comic.id);
+        });
+      } else if (status === 'approved') {
+        addAction('Publish', 'bg-green-600 hover:bg-green-500', async () => {
+          if (await publishStoryNow(comic.id)) await loadEditor(comic.id);
+        });
+      } else if (status === 'published') {
+        addAction('Unpublish', 'border border-amber-700/70 text-amber-200 hover:bg-amber-950/40', async () => {
+          if (await unpublishStoryNow(comic.id)) await loadEditor(comic.id);
+        });
+      }
+    }
+
     async function wireEditorNextPart(comic) {
       const select = document.getElementById('editor-next-comic');
       const status = document.getElementById('editor-next-status');
@@ -2128,6 +2261,7 @@
       if (descInput) descInput.value = comic.description || '';
       const reviewNote = document.getElementById('editor-review-note');
       if (reviewNote) reviewNote.classList.toggle('hidden', !REVIEW_LOCK_STATUSES.includes(comic.status));
+      renderEditorStatusBar(comic);
       wireEditorNextPart(comic);
       if (titleInput) {
         titleInput.value = comic.title || '';
@@ -2174,14 +2308,14 @@
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-              alert(data.error || 'Could not update offline download');
+              showToast(data.error || 'Could not update offline download', 'error');
               downloadBox.checked = !turningOn;
               return;
             }
             downloadBox.checked = !!data.allow_download;
           } catch (err) {
             console.error(err);
-            alert('Could not update offline download');
+            showToast('Could not update offline download', 'error');
             downloadBox.checked = !turningOn;
           }
         };
@@ -2249,7 +2383,7 @@
               body: JSON.stringify({ title: title.trim(), price: parseFloat(priceStr) || 0 }),
             });
             const d = await r.json();
-            if (!r.ok) return alert(d.error || 'Failed to update chapter');
+            if (!r.ok) { showToast(d.error || 'Failed to update chapter', 'error'); return; }
             await loadEditorChapters(comicId);
           };
         });
@@ -2259,7 +2393,7 @@
             const id = btn.getAttribute('data-ch-del');
             const r = await fetch(`/api/chapters/${id}`, { method: 'DELETE' });
             const d = await r.json().catch(() => ({}));
-            if (!r.ok) return alert(d.error || 'Failed to delete');
+            if (!r.ok) { showToast(d.error || 'Failed to delete', 'error'); return; }
             await loadEditorChapters(comicId);
           };
         });
@@ -2281,7 +2415,7 @@
         body: JSON.stringify({ title: title.trim(), price }),
       });
       const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Failed to add chapter');
+      if (!r.ok) { showToast(d.error || 'Failed to add chapter', 'error'); return; }
       await loadEditorChapters(editingComicId);
     }
 
@@ -2521,11 +2655,13 @@
 
       uploadBtn.onclick = async () => {
         if (selectedFiles.length === 0) {
-          alert('Please select or drop at least one image');
+          setUploadMessage(pageMessage, 'Please select or drop at least one image');
+          showToast('Please select or drop at least one image', 'error');
           return;
         }
         if (!editingComicId) {
-          alert('No story selected. Close this and open the editor again.');
+          setUploadMessage(pageMessage, 'No story selected. Close this and open the editor again.');
+          showToast('No story selected. Close this and open the editor again.', 'error');
           return;
         }
 
@@ -2567,7 +2703,9 @@
             });
             const page = await parseJsonSafe(res);
             if (!res.ok || page.error) {
-              alert(page.error || `Upload failed (HTTP ${res.status}).`);
+              const uploadError = page.error || `Upload failed (HTTP ${res.status}).`;
+              setUploadMessage(pageMessage, uploadError);
+              showToast(uploadError, 'error');
               uploadBtn.textContent = 'Add Page(s)';
               uploadBtn.disabled = false;
               return;
@@ -2577,7 +2715,7 @@
               await loadEditor(editingComicId);
             } catch (reloadErr) {
               console.error(reloadErr);
-              alert('Image uploaded, but the editor failed to refresh. Close and reopen the story.');
+              showToast('Image uploaded, but the editor failed to refresh. Close and reopen the story.', 'error');
             }
             return;
           }
@@ -2595,7 +2733,9 @@
           const data = await parseJsonSafe(res);
 
           if (!res.ok || data.error) {
-            alert(data.error || `Upload failed (HTTP ${res.status}).`);
+            const uploadError = data.error || `Upload failed (HTTP ${res.status}).`;
+            setUploadMessage(pageMessage, uploadError);
+            showToast(uploadError, 'error');
             uploadBtn.textContent = 'Add Page(s)';
             uploadBtn.disabled = false;
             return;
@@ -2605,12 +2745,14 @@
             await loadEditor(editingComicId);
           } catch (reloadErr) {
             console.error(reloadErr);
-            alert('Images uploaded, but the editor failed to refresh. Close and reopen the story.');
+            showToast('Images uploaded, but the editor failed to refresh. Close and reopen the story.', 'error');
           }
         } catch (e) {
           console.error('Upload error:', e);
-          alert('Upload failed: ' + (e && e.message ? e.message : 'network or browser error') +
-            '. Check that you are logged in and try again.');
+          const uploadError = 'Upload failed: ' + (e && e.message ? e.message : 'network or browser error') +
+            '. Check that you are logged in and try again.';
+          setUploadMessage(pageMessage, uploadError);
+          showToast(uploadError, 'error');
           uploadBtn.textContent = 'Add Page(s)';
           uploadBtn.disabled = false;
         }
@@ -2730,11 +2872,16 @@
 
       addBtn.onclick = async () => {
         if (!selectedFile) {
-          alert('Please select or drop an image for this choice');
+          setUploadMessage(choiceMessage, 'Please select or drop an image for this choice');
+          showToast('Please select or drop an image for this choice', 'error');
           return;
         }
         const targetId = parseInt(targetSelect.value);
-        if (!targetId) return alert('Select a destination page');
+        if (!targetId) {
+          setUploadMessage(choiceMessage, 'Select a destination page');
+          showToast('Select a destination page', 'error');
+          return;
+        }
 
         const form = new FormData();
         form.append('image', selectedFile);
@@ -2754,12 +2901,12 @@
           widget.remove();
           
           if (result.error) {
-            alert(result.error);
+            showToast(result.error, 'error');
           } else {
             await loadEditor(editingComicId);
           }
         } catch (e) {
-          alert('Failed to add choice');
+          showToast('Failed to add choice', 'error');
           widget.remove();
         }
       };
@@ -2772,7 +2919,7 @@
         body: JSON.stringify({ choice_text: choiceText, to_page_id: toPageId })
       });
       const result = await res.json();
-      if (result.error) alert(result.error);
+      if (result.error) showToast(result.error, 'error');
       else await loadEditor(editingComicId);
     }
 
@@ -2795,7 +2942,7 @@
         const data = await res.json();
         page = data.pages.find(p => p.id === pageId);
       }
-      if (!page) return alert('Page not found');
+      if (!page) { showToast('Page not found', 'error'); return; }
       const limits = await loadUploadLimits();
       const editAccept = window.PypUploads ? window.PypUploads.acceptValue(limits) : 'image/jpeg,image/png,image/webp,image/gif';
       const editHint = window.PypUploads ? window.PypUploads.eachHint(limits) : 'JPEG, PNG, WebP or GIF · up to 25 MB each';
@@ -2905,18 +3052,20 @@
           widget.remove();
 
           if (updated.error) {
-            alert(updated.error);
+            setUploadMessage(editMessage, updated.error);
+            showToast(updated.error, 'error');
           } else {
             await loadEditor(editingComicId);
           }
         } catch (e) {
-          alert('Failed to save changes');
+          showToast('Failed to save changes', 'error');
           widget.remove();
         }
       };
     }
 
     async function closeCreateModal() {
+      const stillDraft = !!(editingComicId && editorComic && ['draft', 'changes_requested', 'quarantined'].includes(editorComic.status));
       await closeStructureBuilder({ save: true });
       document.getElementById('create-modal').classList.add('hidden');
       document.getElementById('reader-modal').classList.add('hidden');
@@ -2926,11 +3075,15 @@
         ? viewBeforeEditor
         : 'my-comics';
       restorePreviousView();
+      if (stillDraft) {
+        showToast('Saved. This story is still a draft. Only you can see it. Submit for Review when you\'re ready.', 'info');
+      }
     }
 
     function openStoryBuilder() {
       if (!editingComicId || !currentPages || currentPages.length === 0) {
-        return alert('Add some pages first using + Add Page.');
+        showToast('Add some pages first using + Add Page.', 'error');
+        return;
       }
 
       // Full page (not a small modal) — hide story editor while building structure
@@ -3121,7 +3274,7 @@
             const body = await r.json().catch(() => ({}));
             if (!r.ok) {
               setStatus(body.error || `Save failed (${r.status})`, 'err');
-              if (!silent) alert(body.error || `Failed to save (${r.status})`);
+              if (!silent) showToast(body.error || `Failed to save (${r.status})`, 'error');
               ok = false;
               break;
             }
@@ -3188,7 +3341,7 @@
         } catch (e) {
           console.error('saveCurrentStructure', e);
           setStatus('Save failed', 'err');
-          if (!silent) alert('Failed to save structure');
+          if (!silent) showToast('Failed to save structure', 'error');
           ok = false;
         } finally {
           saving = false;
@@ -3450,7 +3603,7 @@
           const labels = (p && p.choices) ? p.choices.map(c => c.text || c.choice_text || '') : [];
           setStatus(labels.some(Boolean) ? 'Saved (labels OK)' : 'Saved — labels empty!', labels.some(Boolean) ? 'ok' : 'err');
           if (!labels.some(Boolean)) {
-            alert('Labels did not save. Try typing a label and pressing Enter, then Save again.');
+            showToast('Labels did not save. Try typing a label and pressing Enter, then Save again.', 'error');
           }
         }
       };
@@ -3483,7 +3636,7 @@
     async function previewComic() {
       const comicId = editingComicId;
       if (!comicId) {
-        alert('Save or open a story first.');
+        showToast('Save or open a story first.', 'error');
         return;
       }
       // Flush any open structure-builder labels before reading
@@ -3491,7 +3644,7 @@
         try {
           const saved = await window.__saveStoryStructure();
           if (saved === false) {
-            alert('Could not save choice labels. Check that you are logged in, then try Save again.');
+            showToast('Could not save choice labels. Check that you are logged in, then try Save again.', 'error');
             return;
           }
         } catch (e) {
@@ -4698,50 +4851,11 @@
             } else if (actionBtn.dataset.action === 'read') {
               openReader(id);
             } else if (actionBtn.dataset.action === 'submit') {
-              fetch(`/api/comics/${id}/submit`, { method: 'POST' })
-                .then(async (r) => {
-                  const data = await r.json().catch(() => ({}));
-                  if (!r.ok) {
-                    const detail = data.issues && data.issues.length > 1
-                      ? '\n\n• ' + data.issues.slice(0, 5).join('\n• ')
-                      : '';
-                    alert((data.error || 'Could not submit for review.') + detail);
-                    showMyComics();
-                    return;
-                  }
-                  alert('Submitted for review.');
-                  showMyComics();
-                })
-                .catch(() => alert('Could not submit for review.'));
+              submitStoryForReview(id).finally(() => showMyComics());
             } else if (actionBtn.dataset.action === 'publish') {
-              fetch(`/api/comics/${id}/publish`, { method: 'POST' })
-                .then(async (r) => {
-                  const data = await r.json().catch(() => ({}));
-                  if (!r.ok) {
-                    alert(data.error || 'Could not publish story.');
-                    showMyComics();
-                    return;
-                  }
-                  alert('Story published! It is now live on Browse.');
-                  showMyComics();
-                })
-                .catch(() => alert('Could not publish story.'));
+              publishStoryNow(id).finally(() => showMyComics());
             } else if (actionBtn.dataset.action === 'unpublish') {
-              if (!confirm('Unpublish this story? It leaves Browse and becomes a Draft. Any later edits also require Submit for Review again before it can go live.')) {
-                return;
-              }
-              fetch(`/api/comics/${id}/unpublish`, { method: 'POST' })
-                .then(async (r) => {
-                  const data = await r.json().catch(() => ({}));
-                  if (!r.ok) {
-                    alert(data.error || 'Could not unpublish story.');
-                    showMyComics();
-                    return;
-                  }
-                  alert('Story unpublished. It is now a Draft.');
-                  showMyComics();
-                })
-                .catch(() => alert('Could not unpublish story.'));
+              unpublishStoryNow(id).finally(() => showMyComics());
             }
           } else {
             // click on card body -> edit

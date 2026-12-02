@@ -53,6 +53,10 @@
       <!-- Editor view inside modal (after story is created) -->
       <div id="editor-section" class="hidden flex-1 flex flex-col min-h-0">
         <div id="editor-section-scroll" class="pr-0.5 pb-2">
+        <div id="editor-status-bar" class="mb-4 p-3 border border-slate-700 rounded-2xl bg-slate-950">
+          <div id="editor-status-text" class="text-sm text-slate-200"></div>
+          <div id="editor-status-actions" class="mt-2 flex flex-wrap gap-2"></div>
+        </div>
         <div class="mb-4">
           <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
             <div class="flex-1 min-w-0">
