@@ -4069,7 +4069,8 @@
     function hideReaderBackButton() {
       const backBtn = document.getElementById('reader-back-btn');
       if (!backBtn) return;
-      backBtn.classList.add('hidden');
+      backBtn.classList.remove('hidden');
+      backBtn.classList.add('reader-back-reserved');
       backBtn.setAttribute('tabindex', '-1');
       backBtn.setAttribute('aria-hidden', 'true');
       backBtn.onclick = null;
@@ -4089,18 +4090,29 @@
       try { window.PypChoiceReveal.revealNow(); } catch (e) {}
     }
 
-    function focusReaderScrollIfFocusLost() {
+    function readerFocusWasLost() {
       const active = document.activeElement;
-      if (active && active !== document.body && active !== document.documentElement) return;
-      const scroll = document.getElementById('reader-scroll');
-      if (!scroll || typeof scroll.focus !== 'function') return;
-      const before = scroll.scrollTop;
-      try {
-        scroll.focus({ preventScroll: true });
-      } catch (e) {
-        scroll.focus();
-      }
-      scroll.scrollTop = before;
+      if (!active || active === document.body || active === document.documentElement) return true;
+      const backBtn = document.getElementById('reader-back-btn');
+      if (backBtn && active === backBtn && backBtn.classList.contains('reader-back-reserved')) return true;
+      return false;
+    }
+
+    function focusReaderScrollIfFocusLost() {
+      const moveIfLost = () => {
+        if (!readerFocusWasLost()) return;
+        const scroll = document.getElementById('reader-scroll');
+        if (!scroll || typeof scroll.focus !== 'function') return;
+        const before = scroll.scrollTop;
+        try {
+          scroll.focus({ preventScroll: true });
+        } catch (e) {
+          scroll.focus();
+        }
+        scroll.scrollTop = before;
+      };
+      moveIfLost();
+      setTimeout(moveIfLost, 0);
     }
 
     function clearReaderSurface() {
@@ -4880,6 +4892,7 @@
       if (backBtn) {
         if (pageHistory.length > 0) {
           backBtn.classList.remove('hidden');
+          backBtn.classList.remove('reader-back-reserved');
           backBtn.removeAttribute('tabindex');
           backBtn.removeAttribute('aria-hidden');
           backBtn.onclick = () => {
@@ -5353,7 +5366,7 @@
 
       // Keyboard shortcuts
       document.addEventListener('keydown', (e) => {
-        if (e.key === '/' && document.activeElement.tagName === 'BODY') {
+        if (e.key === '/' && (document.activeElement.tagName === 'BODY' || document.activeElement.id === 'reader-scroll')) {
           e.preventDefault();
           showBrowse();
           const search = document.getElementById('search-input');
