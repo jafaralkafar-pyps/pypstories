@@ -154,6 +154,14 @@ function denyUnlessPublishedOrFull(res, comic, full) {
   return true;
 }
 
+function attachVisibleImages(db, pages) {
+  try {
+    return require('./page-images').attachImagesToPages(db, pages);
+  } catch (err) {
+    return pages;
+  }
+}
+
 function handleComicPages(req, res, ctx) {
   const comic = loadComic(ctx.db, req.params.id);
   if (!comic) return res.status(404).json({ error: 'Story not found' });
@@ -161,7 +169,7 @@ function handleComicPages(req, res, ctx) {
   if (denyUnlessPublishedOrFull(res, comic, decision.full)) return;
   const loaded = loadPagesAndChoices(ctx.db, comic.id);
   res.set('Cache-Control', 'private, no-store');
-  res.json({ pages: filterPages(loaded.pages, loaded.choices, { full: decision.full }) });
+  res.json({ pages: attachVisibleImages(ctx.db, filterPages(loaded.pages, loaded.choices, { full: decision.full })) });
 }
 
 function handleStartPage(req, res, ctx) {
@@ -174,7 +182,7 @@ function handleStartPage(req, res, ctx) {
   const start = findStartPage(visible);
   if (!start) return res.status(404).json({ error: 'No pages yet' });
   res.set('Cache-Control', 'private, no-store');
-  res.json(start);
+  res.json(attachVisibleImages(ctx.db, [start])[0]);
 }
 
 function handlePageById(req, res, ctx) {
@@ -193,7 +201,7 @@ function handlePageById(req, res, ctx) {
     return res.status(403).json({ error: 'Unlock this story to read this page.' });
   }
   res.set('Cache-Control', 'private, no-store');
-  res.json(visible);
+  res.json(attachVisibleImages(ctx.db, [visible])[0]);
 }
 
 module.exports = {

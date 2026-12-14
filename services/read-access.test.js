@@ -341,6 +341,50 @@ async function main() {
 
     const gone = await request(server, '/api/comics/99/pages');
     assert.strictEqual(gone.status, 404);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS page_images (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        page_id INTEGER NOT NULL,
+        image_path TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        width INTEGER,
+        height INTEGER,
+        alt_text TEXT NOT NULL DEFAULT '',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(10, '/uploads/comics/1/start.png', 0, 800, 400, '');
+    db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(10, '/uploads/comics/1/start-b.png', 1, 800, 500, 'Next panel');
+    db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(13, '/uploads/comics/1/deep.png', 0, 800, 900, '');
+    db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(13, '/uploads/comics/1/deep-secret.png', 1, 800, 900, '');
+    db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(30, '/uploads/comics/3/draft.png', 0, 100, 100, '');
+
+    const sampleImages = await request(server, '/api/comics/1/pages');
+    const startPage = sampleImages.json.pages.find((page) => page.id === 10);
+    assert.strictEqual(startPage.images.length, 2);
+    assert.strictEqual(startPage.images[0].url, '/uploads/comics/1/start.png');
+    assert.strictEqual(startPage.images[1].url, '/uploads/comics/1/start-b.png');
+    assert.strictEqual(startPage.images[1].alt, 'Next panel');
+    assert.strictEqual(startPage.image_path, '/uploads/comics/1/start.png');
+    assert.ok(!sampleImages.body.includes('/uploads/comics/1/deep.png'));
+    assert.ok(!sampleImages.body.includes('/uploads/comics/1/deep-secret.png'));
+    assert.ok(!sampleImages.json.pages.some((page) => page.id === 13));
+
+    const locked = await request(server, '/api/pages/13');
+    assert.strictEqual(locked.status, 403);
+    assert.ok(!locked.body.includes('/uploads/comics/1/deep.png'));
+    assert.ok(!locked.body.includes('deep-secret'));
+    assert.ok(!locked.body.includes('images'));
+
+    const draftHidden = await request(server, '/api/comics/3/pages');
+    assert.strictEqual(draftHidden.status, 403);
+    assert.ok(!draftHidden.body.includes('/uploads/comics/3/draft.png'));
+
+    const ownerFull = await request(server, '/api/comics/1/pages', 1);
+    const deep = ownerFull.json.pages.find((page) => page.id === 13);
+    assert.strictEqual(deep.images.length, 2);
+    assert.strictEqual(deep.images[1].url, '/uploads/comics/1/deep-secret.png');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

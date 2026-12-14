@@ -7,6 +7,7 @@
     max_mb: 25,
     max_files: 25,
     max_batch_mb: 100,
+    max_page_images: 40,
   };
   var EXT_TYPES = {
     jpg: 'image/jpeg',
@@ -26,6 +27,7 @@
       max_mb: Number(source.max_mb) || FALLBACK.max_mb,
       max_files: Number(source.max_files) || FALLBACK.max_files,
       max_batch_mb: Number(source.max_batch_mb) || FALLBACK.max_batch_mb,
+      max_page_images: Number(source.max_page_images) || FALLBACK.max_page_images,
     };
   }
 
