@@ -2803,6 +2803,7 @@
             <div class="flex items-center gap-2">
               <span class="font-medium truncate" title="${escapeHtml(pageDisplayName(page))}">${escapeHtml(pageDisplayName(page))}</span>
               ${page.is_start ? '<span class="text-[10px] px-1.5 py-px bg-emerald-900 text-emerald-400 rounded">START</span>' : ''}
+              ${(page.images && page.images.length > 1) ? `<span class="text-[10px] px-1.5 py-px bg-slate-800 text-slate-300 rounded">x${page.images.length}</span>` : ''}
             </div>
             <div class="text-xs text-slate-400 line-clamp-2 mt-0.5">${page.text_content || '(no text)'}</div>
             <div class="text-[10px] mt-1 text-blue-400">${choiceCount} choice${choiceCount === 1 ? '' : 's'}</div>
@@ -2855,7 +2856,13 @@
                 <label for="make-start" class="text-sm">Make this the starting page</label>
               </div>
             </div>
-            <p id="multi-file-hint" class="hidden text-xs text-slate-400 mb-3">Multiple images use each filename as the page title. The starting page stays as it is.</p>
+            <div id="page-mode-row" class="hidden mb-3 text-xs text-slate-300">
+              <label class="flex items-center gap-2"><input type="radio" name="page-image-mode" id="page-mode-one" value="one" checked> Put all images on one page (scrolling comic)</label>
+              <label class="flex items-center gap-2 mt-1"><input type="radio" name="page-image-mode" id="page-mode-each" value="each"> Each image becomes its own page</label>
+            </div>
+            <p id="page-size-warning" class="hidden text-xs text-amber-300 mb-2"></p>
+            <p id="page-width-warning" class="hidden text-xs text-amber-300 mb-2"></p>
+            <p id="multi-file-hint" class="hidden text-xs text-slate-400 mb-3">Each image becomes its own page and uses its filename as the page title. The starting page stays as it is.</p>
             <div id="drop-zone" class="border-2 border-dashed border-blue-500 rounded-2xl p-4 text-center cursor-pointer hover:bg-slate-800 transition">
               <div class="text-3xl mb-1">📁</div>
               <div class="font-medium">Drag & drop images here</div>
@@ -2897,29 +2904,89 @@
       const pageMessage = widget.querySelector('#page-upload-message');
       const useFilenamesRow = widget.querySelector('#use-filenames-row');
       const multiHint = widget.querySelector('#multi-file-hint');
+      const modeRow = widget.querySelector('#page-mode-row');
+      const modeOne = widget.querySelector('#page-mode-one');
+      const modeEach = widget.querySelector('#page-mode-each');
+      const sizeWarning = widget.querySelector('#page-size-warning');
+      const widthWarning = widget.querySelector('#page-width-warning');
       const progressWrap = widget.querySelector('#upload-progress');
       const progressBar = widget.querySelector('#upload-progress-bar');
       const progressLabel = widget.querySelector('#upload-progress-label');
 
       let selectedFiles = [];
 
+      function sortSelectedNaturally() {
+        selectedFiles.sort(function (a, b) {
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        });
+      }
+
+      function largeFileWarnings(files) {
+        return (files || []).filter(function (file) { return Number(file.size) > 4 * 1024 * 1024; }).map(function (file) {
+          return file.name + ' is ' + (file.size / 1024 / 1024).toFixed(1) + ' MB. Large images load slowly on phones; saving as WebP or JPEG usually makes them much smaller.';
+        });
+      }
+
+      function readNaturalWidth(file) {
+        return new Promise(function (resolve) {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = function () {
+            const width = img.naturalWidth;
+            URL.revokeObjectURL(url);
+            resolve(width);
+          };
+          img.onerror = function () {
+            URL.revokeObjectURL(url);
+            resolve(0);
+          };
+          img.src = url;
+        });
+      }
+
+      async function refreshSelectionWarnings() {
+        const large = largeFileWarnings(selectedFiles);
+        if (sizeWarning) {
+          sizeWarning.textContent = large.join(' ');
+          sizeWarning.classList.toggle('hidden', !large.length);
+        }
+        if (!widthWarning) return;
+        const widths = [];
+        for (let i = 0; i < selectedFiles.length; i++) {
+          const width = await readNaturalWidth(selectedFiles[i]);
+          if (width > 0 && widths.indexOf(width) === -1) widths.push(width);
+        }
+        if (widths.length > 1) {
+          widthWarning.textContent = 'These images have different widths (' + widths.map(function (w) { return w + 'px'; }).join(', ') + '). They will all be shown at the same width, so some may look larger or blurrier. For a seamless strip, export every part at the same width.';
+          widthWarning.classList.remove('hidden');
+        } else {
+          widthWarning.textContent = '';
+          widthWarning.classList.add('hidden');
+        }
+      }
+
       function updateSelectedUI() {
+        sortSelectedNaturally();
         const multi = selectedFiles.length > 1;
+        const eachPage = !!(modeEach && modeEach.checked);
+        if (modeRow) modeRow.classList.toggle('hidden', !multi);
         if (selectedFiles.length === 0) {
           selectedList.classList.add('hidden');
           selectedList.innerHTML = '';
           singleExtras.style.display = '';
           if (useFilenamesRow) useFilenamesRow.style.display = '';
           if (multiHint) multiHint.classList.add('hidden');
+          refreshSelectionWarnings();
           return;
         }
 
-        // Multi mode hides filename toggle, caption, and starting-page. Bulk uses filenames.
-        singleExtras.style.display = multi ? 'none' : '';
-        if (useFilenamesRow) useFilenamesRow.style.display = multi ? 'none' : '';
-        if (multiHint) multiHint.classList.toggle('hidden', !multi);
+        const hideExtras = multi && eachPage;
+        singleExtras.style.display = hideExtras ? 'none' : '';
+        if (useFilenamesRow) useFilenamesRow.style.display = hideExtras ? 'none' : '';
+        if (multiHint) multiHint.classList.toggle('hidden', !(multi && eachPage));
         selectedList.classList.remove('hidden');
         selectedList.innerHTML = '';
+        refreshSelectionWarnings();
 
         const totalSize = selectedFiles.reduce((sum, f) => sum + f.size, 0);
         const header = document.createElement('div');
@@ -3011,6 +3078,9 @@
         }
       };
 
+      if (modeOne) modeOne.addEventListener('change', updateSelectedUI);
+      if (modeEach) modeEach.addEventListener('change', updateSelectedUI);
+
       cancelBtn.onclick = () => {
         selectedFiles.forEach(f => { /* urls auto GC */ });
         widget.remove();
@@ -3081,6 +3151,65 @@
 
         try {
           showUploadProgress(0);
+          const putOnOnePage = selectedFiles.length > 1 && !(modeEach && modeEach.checked);
+          if (putOnOnePage) {
+            const maxPageImages = (limits && limits.max_page_images) || 40;
+            if (selectedFiles.length > maxPageImages) {
+              const limitMessage = 'A page can have at most 40 images. Remove some or start a new page.';
+              setUploadMessage(pageMessage, limitMessage);
+              showToast(limitMessage, 'error');
+              resetUploadButton();
+              return;
+            }
+            const fileName = fileBaseName(selectedFiles[0].name);
+            const prefixVal = (prefixInput.value || '').trim();
+            let title;
+            if (useFilenames && prefixVal) title = `${prefixVal} ${fileName}`.trim();
+            else if (useFilenames) title = fileName;
+            else if (prefixVal) title = prefixVal;
+            else title = fileName;
+            const singleForm = new FormData();
+            singleForm.append('image', selectedFiles[0]);
+            singleForm.append('title', title);
+            singleForm.append('text_content', (textArea && textArea.value || '').trim());
+            singleForm.append('is_start', (makeStart && makeStart.checked) ? '1' : '0');
+            if (progressLabel) progressLabel.textContent = 'Uploading 1 of ' + selectedFiles.length + '...';
+            const created = await postForm(`/api/comics/${editingComicId}/pages`, singleForm);
+            const page = created.data;
+            if (!created.ok || page.error) {
+              const uploadError = page.error || `Upload failed (HTTP ${created.status}).`;
+              setUploadMessage(pageMessage, uploadError);
+              showToast(uploadError, 'error');
+              resetUploadButton();
+              return;
+            }
+            let savedCount = 1;
+            for (let i = 1; i < selectedFiles.length; i++) {
+              if (progressLabel) progressLabel.textContent = 'Uploading ' + (i + 1) + ' of ' + selectedFiles.length + '...';
+              if (progressBar) progressBar.style.width = Math.round(((i) / selectedFiles.length) * 100) + '%';
+              const more = new FormData();
+              more.append('images', selectedFiles[i]);
+              const appended = await postForm(`/api/pages/${page.id}/images`, more);
+              if (!appended.ok || (appended.data && appended.data.error)) {
+                const failedName = selectedFiles[i].name;
+                const keepMessage = failedName + ' failed. The page was saved with the first ' + savedCount + ' image' + (savedCount === 1 ? '' : 's') + '.';
+                setUploadMessage(pageMessage, keepMessage);
+                showToast(keepMessage, 'error');
+                resetUploadButton();
+                try { await loadEditor(editingComicId); } catch (reloadErr) { console.error(reloadErr); }
+                return;
+              }
+              savedCount += 1;
+            }
+            widget.remove();
+            try {
+              await loadEditor(editingComicId);
+            } catch (reloadErr) {
+              console.error(reloadErr);
+              showToast('Images uploaded, but the editor failed to refresh. Close and reopen the story.', 'error');
+            }
+            return;
+          }
           // Single file: rich endpoint (title, caption, start page)
           if (selectedFiles.length === 1) {
             const fileName = fileBaseName(selectedFiles[0].name);
@@ -3341,7 +3470,7 @@
       const widget = document.createElement('div');
       widget.className = 'fixed inset-0 bg-black/70 flex items-center justify-center z-[9999]';
       widget.innerHTML = `
-        <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-md w-full mx-4" onclick="event.stopImmediatePropagation()">
+        <div class="bg-slate-900 border border-slate-700 rounded-3xl p-6 max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto" onclick="event.stopImmediatePropagation()">
           <h3 class="text-xl font-semibold mb-4">Edit Page</h3>
 
           <div class="mb-3">
@@ -3350,15 +3479,17 @@
           </div>
 
           <div class="mb-4">
-            <label class="text-xs text-slate-400">Current Image</label>
-            <div class="mb-2">
-              ${page.image_path ? `<img src="${page.image_path}" class="max-h-24 rounded-xl border border-slate-600">` : '<span class="text-slate-400 text-xs">No image</span>'}
-            </div>
-            <label class="text-xs text-slate-400">Replace image (optional - drag & drop or click)</label>
+            <label class="text-xs text-slate-400">Images</label>
+            <p class="text-xs text-slate-500 mt-1 mb-2">Image changes are saved right away.</p>
+            <div id="edit-image-list" class="space-y-2 mb-2"></div>
+            <p id="edit-width-warning" class="hidden text-xs text-amber-300 mb-2"></p>
+            <p id="edit-size-warning" class="hidden text-xs text-amber-300 mb-2"></p>
+            <p id="edit-limit-note" class="hidden text-xs text-slate-400 mb-2">This page already has 40 images.</p>
+            <label class="text-xs text-slate-400">Add images</label>
             <div id="edit-drop-zone" class="border-2 border-dashed border-blue-500 rounded-2xl p-6 text-center mb-2 cursor-pointer hover:bg-slate-800 text-sm">
-              <div>Drop new image here or click</div>
+              <div>Drop images here or click</div>
               <div class="text-xs text-slate-500 mt-2">${escapeHtml(editHint)}</div>
-              <input type="file" id="edit-page-file" accept="${escapeHtml(editAccept)}" class="hidden">
+              <input type="file" id="edit-page-file" accept="${escapeHtml(editAccept)}" multiple class="hidden">
             </div>
             <p id="edit-upload-message" class="hidden text-xs text-red-300" role="status"></p>
           </div>
@@ -3386,48 +3517,203 @@
       const saveBtn = widget.querySelector('#save-edit');
       const editMessage = widget.querySelector('#edit-upload-message');
 
-      let newFile = null;
+      const imageList = widget.querySelector('#edit-image-list');
+      const widthWarning = widget.querySelector('#edit-width-warning');
+      const sizeWarning = widget.querySelector('#edit-size-warning');
+      const limitNote = widget.querySelector('#edit-limit-note');
+      let editImages = Array.isArray(page.images) ? page.images.slice() : (page.image_path ? [{ id: null, url: page.image_path, width: null, height: null, alt: '' }] : []);
 
-      function acceptEditFile(file) {
-        const problem = window.PypUploads ? window.PypUploads.fileProblem(file, limits) : '';
-        if (problem) {
-          newFile = null;
-          setUploadMessage(editMessage, problem);
-          showToast(problem, 'error');
-          return;
+      function showEditWidthWarning(images) {
+        const widths = [];
+        (images || []).forEach(function (item) {
+          const width = Number(item.width);
+          if (width > 0 && widths.indexOf(width) === -1) widths.push(width);
+        });
+        if (widths.length > 1) {
+          widthWarning.textContent = 'These images have different widths (' + widths.map(function (w) { return w + 'px'; }).join(', ') + '). They will all be shown at the same width, so some may look larger or blurrier. For a seamless strip, export every part at the same width.';
+          widthWarning.classList.remove('hidden');
+        } else {
+          widthWarning.textContent = '';
+          widthWarning.classList.add('hidden');
         }
-        newFile = file;
-        setUploadMessage(editMessage, '');
-        dropZone.replaceChildren();
-        const name = document.createElement('div');
-        name.className = 'text-emerald-400';
-        name.textContent = '✓ New image selected: ' + file.name;
-        dropZone.appendChild(name);
-        if (fileInput.parentNode !== dropZone) dropZone.appendChild(fileInput);
       }
 
-      dropZone.onclick = () => fileInput.click();
+      function renderEditImages() {
+        imageList.replaceChildren();
+        const maxPageImages = (limits && limits.max_page_images) || 40;
+        const atLimit = editImages.length >= maxPageImages;
+        if (limitNote) limitNote.classList.toggle('hidden', !atLimit);
+        dropZone.style.pointerEvents = atLimit ? 'none' : '';
+        dropZone.style.opacity = atLimit ? '0.5' : '';
+        editImages.forEach(function (item, index) {
+          const row = document.createElement('div');
+          row.className = 'flex gap-2 items-start bg-slate-950 border border-slate-800 rounded-xl p-2';
+          const thumb = document.createElement('img');
+          thumb.src = item.url;
+          thumb.alt = '';
+          thumb.style.width = '48px';
+          thumb.style.height = '48px';
+          thumb.style.objectFit = 'cover';
+          thumb.style.objectPosition = 'top';
+          thumb.className = 'rounded-lg flex-shrink-0';
+          const meta = document.createElement('div');
+          meta.className = 'flex-1 min-w-0';
+          const label = document.createElement('div');
+          label.className = 'text-xs text-slate-300';
+          const sizeText = (item.width && item.height) ? (item.width + ' x ' + item.height) : 'Size unknown';
+          label.textContent = (index + 1) + ' · ' + sizeText;
+          const alt = document.createElement('input');
+          alt.type = 'text';
+          alt.className = 'w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs mt-1';
+          alt.placeholder = 'Alt text';
+          alt.value = item.alt || '';
+          alt.setAttribute('aria-label', 'Alt text for image ' + (index + 1));
+          function saveAlt() {
+            if (item.id == null) return;
+            fetch('/api/pages/' + pageId + '/images/' + item.id, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ alt: alt.value }),
+            }).then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+              .then(function (result) {
+                if (!result.ok) {
+                  setUploadMessage(editMessage, (result.data && result.data.error) || 'Could not save alt text');
+                  return;
+                }
+                if (result.data && result.data.images) {
+                  editImages = result.data.images;
+                  item.alt = alt.value;
+                }
+              }).catch(function () {
+                setUploadMessage(editMessage, 'Could not save alt text');
+              });
+          }
+          alt.addEventListener('change', saveAlt);
+          alt.addEventListener('blur', saveAlt);
+          meta.appendChild(label);
+          meta.appendChild(alt);
+          const actions = document.createElement('div');
+          actions.className = 'flex flex-col gap-1';
+          function moveButton(text, aria, disabled, direction) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'px-2 py-0.5 bg-slate-800 hover:bg-slate-700 rounded text-xs';
+            btn.textContent = text;
+            btn.setAttribute('aria-label', aria);
+            btn.disabled = disabled;
+            btn.addEventListener('click', async function () {
+              const ids = editImages.map(function (image) { return image.id; });
+              const swap = direction === 'up' ? index - 1 : index + 1;
+              if (swap < 0 || swap >= ids.length) return;
+              const tmp = ids[index];
+              ids[index] = ids[swap];
+              ids[swap] = tmp;
+              const res = await fetch('/api/pages/' + pageId + '/images/order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: ids }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                setUploadMessage(editMessage, data.error || 'Could not reorder images');
+                return;
+              }
+              editImages = data.images || [];
+              renderEditImages();
+            });
+            return btn;
+          }
+          if (index > 0) actions.appendChild(moveButton('Up', 'Move image ' + (index + 1) + ' up', false, 'up'));
+          if (index < editImages.length - 1) actions.appendChild(moveButton('Down', 'Move image ' + (index + 1) + ' down', false, 'down'));
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'px-2 py-0.5 text-red-400 hover:bg-slate-800 rounded text-xs';
+          removeBtn.textContent = 'Remove';
+          removeBtn.setAttribute('aria-label', 'Remove image ' + (index + 1));
+          removeBtn.addEventListener('click', async function () {
+            if (item.id == null) return;
+            const res = await fetch('/api/pages/' + pageId + '/images/' + item.id, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok) {
+              setUploadMessage(editMessage, data.error || 'Could not remove image');
+              return;
+            }
+            editImages = data.images || [];
+            renderEditImages();
+          });
+          actions.appendChild(removeBtn);
+          row.appendChild(thumb);
+          row.appendChild(meta);
+          row.appendChild(actions);
+          imageList.appendChild(row);
+        });
+        showEditWidthWarning(editImages);
+      }
+
+      async function addEditFiles(fileList) {
+        const incoming = Array.from(fileList || []);
+        incoming.sort(function (a, b) {
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        });
+        const maxPageImages = (limits && limits.max_page_images) || 40;
+        if (editImages.length + incoming.length > maxPageImages) {
+          const limitMessage = 'A page can have at most 40 images. Remove some or start a new page.';
+          setUploadMessage(editMessage, limitMessage);
+          showToast(limitMessage, 'error');
+          return;
+        }
+        const large = incoming.filter(function (file) { return Number(file.size) > 4 * 1024 * 1024; }).map(function (file) {
+          return file.name + ' is ' + (file.size / 1024 / 1024).toFixed(1) + ' MB. Large images load slowly on phones; saving as WebP or JPEG usually makes them much smaller.';
+        });
+        sizeWarning.textContent = large.join(' ');
+        sizeWarning.classList.toggle('hidden', !large.length);
+        for (let i = 0; i < incoming.length; i++) {
+          const file = incoming[i];
+          const problem = window.PypUploads ? window.PypUploads.fileProblem(file, limits) : '';
+          if (problem) {
+            setUploadMessage(editMessage, problem);
+            showToast(problem, 'error');
+            return;
+          }
+          const form = new FormData();
+          form.append('images', file);
+          const res = await fetch('/api/pages/' + pageId + '/images', { method: 'POST', body: form });
+          const data = await res.json();
+          if (!res.ok) {
+            setUploadMessage(editMessage, data.error || ('Could not add ' + file.name));
+            showToast(data.error || ('Could not add ' + file.name), 'error');
+            return;
+          }
+          editImages = data.images || [];
+          renderEditImages();
+        }
+        setUploadMessage(editMessage, '');
+      }
+
+      renderEditImages();
+
+      dropZone.onclick = () => { if (editImages.length < ((limits && limits.max_page_images) || 40)) fileInput.click(); };
       fileInput.onchange = (e) => {
-        if (e.target.files[0]) acceptEditFile(e.target.files[0]);
+        if (e.target.files && e.target.files.length) addEditFiles(e.target.files);
+        fileInput.value = '';
       };
 
-      // Basic drag drop for edit too
       dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add('bg-slate-800'); };
       dropZone.ondragleave = () => dropZone.classList.remove('bg-slate-800');
       dropZone.ondrop = (e) => {
         e.preventDefault(); dropZone.classList.remove('bg-slate-800');
-        if (e.dataTransfer.files[0]) acceptEditFile(e.dataTransfer.files[0]);
+        if (e.dataTransfer.files && e.dataTransfer.files.length) addEditFiles(e.dataTransfer.files);
       };
 
-      cancelBtn.onclick = () => widget.remove();
+      cancelBtn.onclick = async () => {
+        widget.remove();
+        try { await loadEditor(editingComicId); } catch (e) {}
+      };
 
       saveBtn.onclick = async () => {
         const form = new FormData();
         form.append('title', titleInput.value.trim());
         form.append('text_content', textInput.value.trim());
-        if (newFile) {
-          form.append('image', newFile);
-        }
 
         saveBtn.textContent = 'Saving...';
         saveBtn.disabled = true;
@@ -4116,14 +4402,86 @@
     }
 
     function clearReaderSurface() {
-      const img = document.getElementById('reader-image');
+      const stack = document.getElementById('reader-image-stack');
       const placeholder = document.getElementById('reader-image-placeholder');
-      if (img) img.style.display = 'none';
+      const container = document.getElementById('reader-image-container');
+      if (stack) stack.replaceChildren();
       if (placeholder) placeholder.style.display = 'flex';
+      if (container) {
+        container.style.maxWidth = '';
+        container.style.marginLeft = '';
+        container.style.marginRight = '';
+      }
       const text = document.getElementById('reader-text');
       if (text) text.textContent = '';
       const progress = document.getElementById('reader-progress');
       if (progress) progress.textContent = '';
+    }
+
+    function readerPageImages(page) {
+      if (page && Array.isArray(page.images) && page.images.length) return page.images;
+      if (page && page.image_path) return [{ url: page.image_path, width: null, height: null, alt: '' }];
+      return [];
+    }
+
+    function renderReaderImages(page) {
+      const stack = document.getElementById('reader-image-stack');
+      const placeholder = document.getElementById('reader-image-placeholder');
+      const container = document.getElementById('reader-image-container');
+      if (!stack) return;
+      stack.replaceChildren();
+      const images = readerPageImages(page);
+      if (!images.length) {
+        if (placeholder) placeholder.style.display = 'flex';
+        if (container) {
+          container.style.maxWidth = '';
+          container.style.marginLeft = '';
+          container.style.marginRight = '';
+        }
+        return;
+      }
+      if (placeholder) placeholder.style.display = 'none';
+      let allKnown = true;
+      let maxWidth = 0;
+      images.forEach(function (item, index) {
+        const img = document.createElement('img');
+        img.className = 'reader-strip-img is-loading';
+        img.decoding = 'async';
+        img.alt = item.alt ? String(item.alt) : '';
+        if (index < 2) img.loading = 'eager';
+        else img.loading = 'lazy';
+        if (index === 0) img.setAttribute('fetchpriority', 'high');
+        const width = Number(item.width);
+        const height = Number(item.height);
+        if (width > 0 && height > 0) {
+          img.setAttribute('width', String(width));
+          img.setAttribute('height', String(height));
+          img.style.aspectRatio = width + ' / ' + height;
+          if (width > maxWidth) maxWidth = width;
+        } else {
+          allKnown = false;
+          img.setAttribute('data-size-unknown', '1');
+        }
+        img.addEventListener('load', function () { img.classList.remove('is-loading'); });
+        img.addEventListener('error', function () {
+          img.classList.remove('is-loading');
+          img.classList.add('is-error');
+          if (!(width > 0 && height > 0)) img.style.minHeight = '200px';
+        });
+        img.src = item.url || item.image_path || '';
+        stack.appendChild(img);
+      });
+      if (container) {
+        if (allKnown && maxWidth > 0) {
+          container.style.maxWidth = maxWidth + 'px';
+          container.style.marginLeft = 'auto';
+          container.style.marginRight = 'auto';
+        } else {
+          container.style.maxWidth = '';
+          container.style.marginLeft = '';
+          container.style.marginRight = '';
+        }
+      }
     }
 
     function showSampleEndedPaywall() {
@@ -4863,24 +5221,7 @@
         scrollContainer.scrollTop = 0;
       }
       
-      const img = document.getElementById('reader-image');
-      const placeholder = document.getElementById('reader-image-placeholder');
-      
-      if (page.image_path) {
-        img.src = page.image_path;
-        img.style.display = 'block';
-        img.style.height = 'auto';
-        img.style.maxHeight = 'none';
-        placeholder.style.display = 'none';
-
-        // Re-reset after image loads (in case it affects layout height)
-        img.onload = () => {
-          if (scrollContainer) scrollContainer.scrollTop = 0;
-        };
-      } else {
-        img.style.display = 'none';
-        placeholder.style.display = 'flex';
-      }
+      renderReaderImages(page);
 
       document.getElementById('reader-text').textContent = page.text_content || '';
 
