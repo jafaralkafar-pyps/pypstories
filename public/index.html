@@ -455,11 +455,12 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 5.75rem;
-      min-height: 36px;
+      width: 92px;
+      min-width: 92px;
     }
     #reader-back-btn {
-      min-height: 36px;
+      box-sizing: border-box;
+      width: 100%;
     }
     .reader-back-icon {
       display: none;
@@ -470,14 +471,23 @@
       flex-shrink: 0;
     }
     @media (max-width: 639px) {
+      #reader-progress {
+        min-width: 2.35em;
+      }
       .reader-back-slot {
-        min-width: 36px;
+        width: 20px;
+        min-width: 20px;
       }
       #reader-back-btn {
-        min-width: 36px;
-        min-height: 36px;
-        padding-left: 0.5rem;
-        padding-right: 0.5rem;
+        position: relative;
+        min-width: 20px;
+        padding: 5px 3px;
+        line-height: 0;
+      }
+      #reader-back-btn::after {
+        content: "";
+        position: absolute;
+        inset: -8px -10px;
       }
       .reader-back-label {
         position: absolute;
@@ -492,14 +502,8 @@
       }
       .reader-back-icon {
         display: block;
-      }
-      #reader-close,
-      #reader-restart {
-        min-height: 36px;
-      }
-      #reader-header {
-        padding-left: 0.75rem;
-        padding-right: 0.75rem;
+        width: 14px;
+        height: 14px;
       }
     }
     #reader-end-sentinel {
@@ -555,7 +559,7 @@
     #reader-modal.reader-choices-instant #reader-choices-footer {
       transition: none;
     }
-    #reader-scroll:focus {
+    #reader-scroll:focus-visible {
       outline: 2px solid #64748b;
       outline-offset: -2px;
     }
