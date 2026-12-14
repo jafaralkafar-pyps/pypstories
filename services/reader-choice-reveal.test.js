@@ -178,8 +178,128 @@ function main() {
   const appSrc = fs.readFileSync(appPath, 'utf8');
   assert.ok(appSrc.includes("const STEP_BACK_LABEL = 'Step Back'"), 'Step Back label lives in one constant');
   assert.ok(appSrc.includes('window.PypChoiceReveal'), 'reader calls are guarded');
+  assert.ok(/displayPrice\s*\?\s*`\s*\(\$\$\{displayPrice\}\)`/.test(appSrc), 'paid reader title keeps the dollar sign before the price');
+  assert.ok(/lockedPrice\s*\?\s*`\s*\(\$\$\{lockedPrice\}\)`/.test(appSrc), 'locked reader title keeps the dollar sign before the price');
+  assert.ok(!/displayPrice\s*\?\s*`\s*\(\$\{displayPrice\}\)`/.test(appSrc), 'paid reader title must not drop the dollar sign');
+
+  assert.strictEqual(api.shouldAdjustScrollForReveal('animated'), true, 'slide reveal may keep the end above the footer');
+  assert.strictEqual(api.shouldAdjustScrollForReveal('fade'), false, 'fade reveal must not scroll the page');
+  assert.strictEqual(api.shouldAdjustScrollForReveal('immediate'), false, 'immediate reveal must not scroll the page');
+  assert.strictEqual(api.shouldAdjustScrollForReveal(''), false, 'no reveal mode must not scroll the page');
+
+  testKeyHandler();
 
   console.log('PASS reader choice reveal');
+}
+
+function makeClassList(initial) {
+  const set = new Set(initial || []);
+  return {
+    contains(name) { return set.has(name); },
+    add(name) { set.add(name); },
+    remove(name) { set.delete(name); },
+  };
+}
+
+function testKeyHandler() {
+  const src = fs.readFileSync(modulePath, 'utf8');
+  let keyHandler = null;
+  const scroll = {
+    scrollTop: 200,
+    clientHeight: 400,
+    scrollHeight: 2000,
+    contains() { return false; },
+    style: {},
+  };
+  const reader = {
+    classList: makeClassList([]),
+    contains() { return false; },
+  };
+  const footer = { contains() { return false; }, style: {}, setAttribute() {}, removeAttribute() {} };
+  const auth = { classList: makeClassList(['hidden']), style: {} };
+  const elements = {
+    'reader-modal': reader,
+    'reader-scroll': scroll,
+    'reader-choices-footer': footer,
+    'auth-modal': auth,
+  };
+  const document = {
+    body: { tagName: 'BODY' },
+    documentElement: { tagName: 'HTML' },
+    activeElement: null,
+    getElementById(id) { return elements[id] || null; },
+    addEventListener(type, fn) { if (type === 'keydown') keyHandler = fn; },
+    querySelectorAll() { return []; },
+  };
+  document.activeElement = document.body;
+  const window = {
+    document,
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    IntersectionObserver: function () {},
+  };
+  const context = {
+    window,
+    document,
+    console,
+    setTimeout,
+    clearTimeout,
+    IntersectionObserver: window.IntersectionObserver,
+  };
+  vm.createContext(context);
+  vm.runInContext(src, context, { filename: modulePath });
+  window.PypChoiceReveal.onReaderOpened();
+  assert.strictEqual(typeof keyHandler, 'function', 'reader key handler is attached');
+
+  function press(partial) {
+    const event = Object.assign({
+      key: 'ArrowDown',
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      target: document.body,
+      preventDefault() { event.prevented = true; },
+      prevented: false,
+    }, partial);
+    keyHandler(event);
+    return event;
+  }
+
+  scroll.scrollTop = 200;
+  press({ key: 'ArrowDown' });
+  assert.ok(scroll.scrollTop > 200, 'ArrowDown scrolls the reader');
+
+  scroll.scrollTop = 200;
+  press({ key: 'ArrowDown', ctrlKey: true });
+  assert.strictEqual(scroll.scrollTop, 200, 'Ctrl+ArrowDown does not scroll the reader');
+  press({ key: ' ', ctrlKey: true });
+  assert.strictEqual(scroll.scrollTop, 200, 'Ctrl+Space does not scroll the reader');
+  press({ key: 'PageDown', altKey: true });
+  assert.strictEqual(scroll.scrollTop, 200, 'Alt+PageDown does not scroll the reader');
+  press({ key: 'ArrowUp', metaKey: true });
+  assert.strictEqual(scroll.scrollTop, 200, 'Meta+ArrowUp does not scroll the reader');
+
+  scroll.scrollTop = 200;
+  press({ key: ' ' });
+  const afterSpace = scroll.scrollTop;
+  assert.ok(afterSpace > 200, 'Space scrolls the reader down');
+
+  scroll.scrollTop = afterSpace;
+  press({ key: ' ', shiftKey: true });
+  assert.ok(scroll.scrollTop < afterSpace, 'Shift+Space scrolls the reader up');
+  assert.strictEqual(afterSpace - scroll.scrollTop, afterSpace - 200, 'Shift+Space uses the same page amount as Space');
+
+  auth.classList.remove('hidden');
+  scroll.scrollTop = 240;
+  press({ key: 'ArrowDown' });
+  assert.strictEqual(scroll.scrollTop, 240, 'keys are ignored while the auth modal is open');
+  press({ key: 'PageDown' });
+  assert.strictEqual(scroll.scrollTop, 240, 'PageDown is ignored while an overlay is open');
+  press({ key: ' ' });
+  assert.strictEqual(scroll.scrollTop, 240, 'Space is ignored while an overlay is open');
+  auth.classList.add('hidden');
 }
 
 main();
