@@ -143,7 +143,9 @@ async function main() {
     const home = await request(server, '/');
     assert.ok(home.body.includes('application/ld+json'), 'home JSON-LD should stay inline');
     assert.ok(home.body.includes('src="/js/footer-year.js"'), 'home footer year script');
+    assert.ok(home.body.includes('src="/js/reader-choice-reveal.js"'), 'home reader choice reveal script');
     assert.ok(!home.body.includes('onclick='), 'home served HTML still has an inline handler');
+    assert.ok(!/\sonscroll\s*=/.test(home.body), 'home served HTML has no inline scroll handler');
 
     const contact = await request(server, '/contact.html');
     assert.ok(contact.body.includes('src="/js/contact.js"'));
