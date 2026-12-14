@@ -4089,6 +4089,20 @@
       try { window.PypChoiceReveal.revealNow(); } catch (e) {}
     }
 
+    function focusReaderScrollIfFocusLost() {
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      const scroll = document.getElementById('reader-scroll');
+      if (!scroll || typeof scroll.focus !== 'function') return;
+      const before = scroll.scrollTop;
+      try {
+        scroll.focus({ preventScroll: true });
+      } catch (e) {
+        scroll.focus();
+      }
+      scroll.scrollTop = before;
+    }
+
     function clearReaderSurface() {
       const img = document.getElementById('reader-image');
       const placeholder = document.getElementById('reader-image-placeholder');
@@ -4782,7 +4796,7 @@
       const isOwner = currentUser && readerComic.author === currentUser.username;
       const displayPrice = readerComic.price && !isOwner ? readerComic.price : null;
       const titleEl = document.getElementById('reader-comic-title');
-      titleEl.textContent = readerComic.title + (displayPrice ? ` (${displayPrice})` : '');
+      titleEl.textContent = readerComic.title + (displayPrice ? ` ($${displayPrice})` : '');
       titleEl.setAttribute('title', titleEl.textContent);
       const authorEl = document.getElementById('reader-author');
       authorEl.innerHTML = `by <span class="text-slate-400">${readerComic.author}</span>`;
@@ -4872,6 +4886,7 @@
             if (pageHistory.length > 0) {
               const prev = pageHistory.pop();
               renderReaderPage(prev);
+              focusReaderScrollIfFocusLost();
             }
           };
         } else {
@@ -4961,12 +4976,14 @@
           if (choice.locked || choice.to_page_id == null || choice.to_page_id === '') {
             showSampleEndedPaywall();
             revealChoicesNow();
+            focusReaderScrollIfFocusLost();
             return;
           }
 
           const target = readerAllPages.find(p => p.id === choice.to_page_id);
           if (target) {
             renderReaderPage(target);
+            focusReaderScrollIfFocusLost();
             return;
           }
           try {
@@ -4974,21 +4991,25 @@
             if (!r.ok) {
               showSampleEndedPaywall();
               revealChoicesNow();
+              focusReaderScrollIfFocusLost();
               return;
             }
             const fresh = await r.json();
             if (!fresh || fresh.error || fresh.id == null) {
               showSampleEndedPaywall();
               revealChoicesNow();
+              focusReaderScrollIfFocusLost();
               return;
             }
             const existingIdx = readerAllPages.findIndex(p => p.id === fresh.id);
             if (existingIdx >= 0) readerAllPages[existingIdx] = fresh;
             else readerAllPages.push(fresh);
             renderReaderPage(fresh);
+            focusReaderScrollIfFocusLost();
           } catch (e) {
             showSampleEndedPaywall();
             revealChoicesNow();
+            focusReaderScrollIfFocusLost();
           }
         };
         choicesContainer.appendChild(btn);
