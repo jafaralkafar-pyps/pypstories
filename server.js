@@ -22,6 +22,7 @@ const publicPages = require('./services/public-pages');
 const readAccess = require('./services/read-access');
 const imageSize = require('./services/image-size');
 const pageImages = require('./services/page-images');
+const uploadPaths = require('./services/upload-paths');
 const {
   validateUsername,
   validatePublicText,
@@ -634,7 +635,7 @@ function loadOwnedPage(pageId, userId) {
   return page;
 }
 
-function cleanupUnreferenced(paths) {
+function cleanupUnreferenced(paths, comicId) {
   try {
     const unique = [];
     const seen = new Set();
@@ -645,16 +646,54 @@ function cleanupUnreferenced(paths) {
     });
     if (!unique.length) return;
     const kept = new Set(pageImages.pathsStillReferenced(db, unique));
+    const comicsRoot = path.join(__dirname, 'uploads', 'comics');
     let removed = 0;
+    let skipped = 0;
     unique.forEach((item) => {
       if (kept.has(item)) return;
-      tryDeleteUploadUrl(item);
-      removed += 1;
+      const full = uploadPaths.resolveComicUpload(comicsRoot, comicId, item);
+      if (!full) {
+        skipped += 1;
+        return;
+      }
+      try {
+        fs.unlinkSync(full);
+        removed += 1;
+      } catch (err) {
+        skipped += 1;
+      }
     });
     if (removed) console.log('Upload cleanup removed ' + removed + ' file(s)');
+    if (skipped) console.log('Upload cleanup skipped ' + skipped + ' path(s)');
   } catch (err) {
     console.warn('Upload cleanup skipped');
   }
+}
+
+function choiceImageForComic(value, comicId) {
+  const parsed = uploadPaths.normalizeChoiceImageUrl(value, comicId);
+  if (!parsed.ok) return parsed;
+  if (!parsed.url) return { ok: true, url: null };
+  const pageHit = db.prepare(`
+    SELECT 1 FROM pages WHERE comic_id = ? AND image_path = ? LIMIT 1
+  `).get(comicId, parsed.url);
+  const imageHit = db.prepare(`
+    SELECT 1 FROM page_images pi
+    JOIN pages p ON p.id = pi.page_id
+    WHERE p.comic_id = ? AND pi.image_path = ?
+    LIMIT 1
+  `).get(comicId, parsed.url);
+  const choiceHit = db.prepare(`
+    SELECT 1 FROM choices ch
+    JOIN pages p ON p.id = ch.from_page_id
+    WHERE p.comic_id = ? AND ch.choice_image = ?
+    LIMIT 1
+  `).get(comicId, parsed.url);
+  const coverHit = db.prepare('SELECT 1 FROM comics WHERE id = ? AND cover_image = ? LIMIT 1').get(comicId, parsed.url);
+  if (!pageHit && !imageHit && !choiceHit && !coverHit) {
+    return { ok: false, error: uploadPaths.CHOICE_IMAGE_ERROR };
+  }
+  return { ok: true, url: parsed.url };
 }
 
 async function storeInspectedImage(file, comicId, inspected) {
@@ -985,22 +1024,15 @@ function requireAdmin(req, res, next) {
   return res.status(403).json({ error: 'Admin access required' });
 }
 
-/** Best-effort remove local upload files referenced by a public /uploads/... URL. */
-function tryDeleteUploadUrl(url) {
-  if (!url || typeof url !== 'string') return;
+/** Best-effort remove a file that already resolved inside one comic's upload folder. */
+function tryDeleteUploadUrl(url, comicId) {
+  if (!url || typeof url !== 'string' || comicId == null) return;
   try {
-    let pathname = url;
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      pathname = new URL(url).pathname;
-    }
-    if (!pathname.startsWith('/uploads/')) return;
-    const rel = pathname.replace(/^\/uploads\//, '');
-    const full = path.join(__dirname, 'uploads', rel);
-    const uploadsRoot = path.join(__dirname, 'uploads');
-    if (!full.startsWith(uploadsRoot)) return;
+    const full = uploadPaths.resolveComicUpload(path.join(__dirname, 'uploads', 'comics'), comicId, url);
+    if (!full) return;
     if (fs.existsSync(full)) fs.unlinkSync(full);
   } catch (e) {
-    console.warn('Upload cleanup skipped:', e.message);
+    console.warn('Upload cleanup skipped');
   }
 }
 
@@ -2339,18 +2371,14 @@ app.get('/api/comics/:id/purchased', requireAuth, (req, res) => {
 app.get('/api/comics/:id/offline', requireAuth, async (req, res) => {
   try {
     const current = getCurrentUser(req);
-    const result = await offlineDownload.renderOfflineDownload(db, {
+    const result = await offlineDownload.prepareOfflineDownload(db, {
       user: current ? { id: current.id, role: current.role, username: current.username } : null,
       comicId: parseInt(req.params.id, 10),
       uploadsRoot: path.join(__dirname, 'uploads', 'comics'),
     });
     if (!result.ok) return res.status(result.status).json({ error: result.error });
     res.set(result.headers);
-    if (typeof offlineDownload.writeOfflineHtml === 'function' && result.payload) {
-      offlineDownload.writeOfflineHtml(res, result.payload, result.buyerName);
-      return;
-    }
-    res.send(result.body);
+    await offlineDownload.streamOfflineHtml(res, result.story, result.buyerName);
   } catch (err) {
     console.error('Offline download failed', err && (err.code || err.name));
     if (!res.headersSent) res.status(500).json({ error: 'Could not build the offline copy' });
@@ -2789,7 +2817,7 @@ app.post('/api/comics/:id/cover', requireAuth, requireVerified, uploadSingle('co
   const previousCover = comic.cover_image;
 
   db.prepare('UPDATE comics SET cover_image = ? WHERE id = ?').run(coverUrl, comicId);
-  if (previousCover && previousCover !== coverUrl) cleanupUnreferenced([previousCover]);
+  if (previousCover && previousCover !== coverUrl) cleanupUnreferenced([previousCover], comicId);
   const reviewInvalidated = invalidateComicReviewOnEdit(comicId);
 
   const updated = db.prepare('SELECT * FROM comics WHERE id = ?').get(comicId);
@@ -3184,7 +3212,7 @@ app.post('/api/pages/:pageId', requireAuth, requireVerified, uploadSingle('image
     WHERE id = ?
   `).run(titleCheck.text, textCheck.text, pageId);
   pageImages.syncFirstImage(db, pageId);
-  if (previousPath) cleanupUnreferenced([previousPath]);
+  if (previousPath) cleanupUnreferenced([previousPath], page.comic_id);
   invalidateComicReviewOnEdit(page.comic_id);
 
   res.json(pageWithImages(pageId));
@@ -3220,7 +3248,7 @@ app.post('/api/pages/:pageId/images', requireAuth, requireVerified, uploadArray(
       pageImages.appendImages(db, page.id, stored);
     } catch (err) {
       stored.forEach((row) => {
-        try { tryDeleteUploadUrl(row.image_path); } catch (cleanupErr) {}
+        try { tryDeleteUploadUrl(row.image_path, page.comic_id); } catch (cleanupErr) {}
       });
       throw err;
     }
@@ -3236,10 +3264,11 @@ app.post('/api/pages/:pageId/images/order', requireAuth, requireVerified, (req, 
   const page = loadOwnedPage(req.params.pageId, req.session.userId);
   if (!page) return res.status(403).json({ error: 'Not allowed' });
   const ids = req.body && Array.isArray(req.body.ids) ? req.body.ids : null;
-  if (!ids || !pageImages.reorderImages(db, page.id, ids)) {
+  const order = ids && pageImages.reorderImages(db, page.id, ids);
+  if (!order || !order.ok) {
     return res.status(400).json({ error: 'Image order must list every image on this page once.' });
   }
-  invalidateComicReviewOnEdit(page.comic_id);
+  if (order.changed) invalidateComicReviewOnEdit(page.comic_id);
   res.json(pageWithImages(page.id));
 });
 
@@ -3250,10 +3279,11 @@ app.post('/api/pages/:pageId/images/:imageId', requireAuth, requireVerified, (re
   if (!altCheck.ok) {
     return res.status(400).json({ error: altCheck.error, code: altCheck.code });
   }
-  if (!pageImages.setAltText(db, page.id, req.params.imageId, altCheck.text)) {
+  const altResult = pageImages.setAltText(db, page.id, req.params.imageId, altCheck.text);
+  if (!altResult.found) {
     return res.status(404).json({ error: 'Image not found' });
   }
-  invalidateComicReviewOnEdit(page.comic_id);
+  if (altResult.changed) invalidateComicReviewOnEdit(page.comic_id);
   res.json(pageWithImages(page.id));
 });
 
@@ -3262,7 +3292,7 @@ app.delete('/api/pages/:pageId/images/:imageId', requireAuth, requireVerified, (
   if (!page) return res.status(403).json({ error: 'Not allowed' });
   const removed = pageImages.removeImage(db, page.id, req.params.imageId);
   if (!removed) return res.status(404).json({ error: 'Image not found' });
-  cleanupUnreferenced([removed]);
+  cleanupUnreferenced([removed], page.comic_id);
   invalidateComicReviewOnEdit(page.comic_id);
   res.json(pageWithImages(page.id));
 });
@@ -3344,7 +3374,7 @@ app.delete('/api/pages/:pageId', requireAuth, (req, res) => {
     .concat([page.image_path]);
   db.prepare('DELETE FROM page_images WHERE page_id = ?').run(page.id);
   db.prepare('DELETE FROM pages WHERE id = ?').run(req.params.pageId);
-  cleanupUnreferenced(paths);
+  cleanupUnreferenced(paths, page.comic_id);
   invalidateComicReviewOnEdit(page.comic_id);
   res.json({ success: true });
 });
@@ -3405,7 +3435,11 @@ app.post('/api/pages/:pageId/set-choices', requireAuth, requireVerified, (req, r
     const target = db.prepare('SELECT comic_id FROM pages WHERE id = ?').get(ch.to_page_id);
     if (!target || Number(target.comic_id) !== Number(comicId)) continue;
 
-    const choiceImage = ch.choice_image || ch.image || null;
+    const imageCheck = choiceImageForComic(ch.choice_image || ch.image || null, comicId);
+    if (!imageCheck.ok) {
+      return res.status(400).json({ error: imageCheck.error });
+    }
+    const choiceImage = imageCheck.url;
     // Accept text from multiple field names + parallel labels array (by filled-slot order)
     let choiceText = ch.text ?? ch.choice_text ?? ch.label ?? labelList[slotIndex] ?? '';
     if (choiceText == null) choiceText = '';

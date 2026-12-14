@@ -160,14 +160,18 @@ function replaceFirstImage(db, pageId, row) {
 
 function reorderImages(db, pageId, orderedIds) {
   const ids = (orderedIds || []).map((id) => Number(id));
-  const existing = db.prepare('SELECT id FROM page_images WHERE page_id = ?').all(pageId).map((row) => Number(row.id));
-  if (ids.length !== existing.length) return false;
+  const existing = db.prepare(`
+    SELECT id FROM page_images WHERE page_id = ? ORDER BY position ASC, id ASC
+  `).all(pageId).map((row) => Number(row.id));
+  if (ids.length !== existing.length) return { ok: false, changed: false };
   const allowed = new Set(existing);
   const seen = new Set();
   for (let i = 0; i < ids.length; i++) {
-    if (!allowed.has(ids[i]) || seen.has(ids[i])) return false;
+    if (!allowed.has(ids[i]) || seen.has(ids[i])) return { ok: false, changed: false };
     seen.add(ids[i]);
   }
+  const changed = ids.some((id, index) => id !== existing[index]);
+  if (!changed) return { ok: true, changed: false };
   const run = db.transaction(() => {
     const update = db.prepare('UPDATE page_images SET position = ? WHERE id = ? AND page_id = ?');
     ids.forEach((id, index) => update.run(index, id, pageId));
@@ -175,7 +179,7 @@ function reorderImages(db, pageId, orderedIds) {
     syncFirstImage(db, pageId);
   });
   run();
-  return true;
+  return { ok: true, changed: true };
 }
 
 function removeImage(db, pageId, imageId) {
@@ -191,10 +195,12 @@ function removeImage(db, pageId, imageId) {
 }
 
 function setAltText(db, pageId, imageId, text) {
-  const result = db.prepare(`
-    UPDATE page_images SET alt_text = ? WHERE id = ? AND page_id = ?
-  `).run(text == null ? '' : String(text), imageId, pageId);
-  return result.changes > 0;
+  const next = text == null ? '' : String(text);
+  const row = db.prepare('SELECT alt_text FROM page_images WHERE id = ? AND page_id = ?').get(imageId, pageId);
+  if (!row) return { found: false, changed: false };
+  if ((row.alt_text || '') === next) return { found: true, changed: false };
+  db.prepare('UPDATE page_images SET alt_text = ? WHERE id = ? AND page_id = ?').run(next, imageId, pageId);
+  return { found: true, changed: true };
 }
 
 function pathsStillReferenced(db, paths) {

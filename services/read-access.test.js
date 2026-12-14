@@ -394,7 +394,9 @@ async function main() {
   assert.ok(serverSrc.includes('readAccess.handleComicPages'));
   assert.ok(serverSrc.includes('readAccess.handlePageById'));
   assert.ok(serverSrc.includes('readAccess.handleStartPage'));
-  assert.ok(serverSrc.includes('offlineDownload.renderOfflineDownload'));
+  assert.ok(serverSrc.includes('offlineDownload.prepareOfflineDownload'));
+  assert.ok(serverSrc.includes('offlineDownload.streamOfflineHtml'));
+  assert.ok(!serverSrc.includes('offlineDownload.renderOfflineDownload'));
   const pendingAt = serverSrc.indexOf("app.get('/api/admin/pending-stories'");
   const pendingSlice = serverSrc.slice(pendingAt, pendingAt + 700);
   assert.ok(!pendingSlice.includes('text_content'), 'review queue must not select page text');

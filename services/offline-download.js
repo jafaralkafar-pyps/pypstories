@@ -225,7 +225,10 @@ function loadPageImageRows(db, comicId) {
   }
 }
 
-async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
+async function planOfflineStory(db, comic, uploadsRoot, maxImageBytes) {
+  const limit = Number.isFinite(Number(maxImageBytes)) && Number(maxImageBytes) >= 0
+    ? Number(maxImageBytes)
+    : OFFLINE_IMAGE_BYTE_LIMIT;
   const authorRow = db.prepare('SELECT username FROM users WHERE id = ?').get(comic.user_id);
   const pages = db.prepare(`
     SELECT id, title, text_content, image_path, is_start
@@ -245,7 +248,29 @@ async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
     WHERE p.comic_id = ?
     ORDER BY ch.id ASC
   `).all(comic.id);
-  const embedder = createImageEmbedder(uploadsRoot, maxImageBytes);
+  const byKey = new Map();
+  const files = [];
+  let total = 0;
+
+  async function assign(imagePath) {
+    const located = await locateComicImage(imagePath, uploadsRoot);
+    if (!located) return null;
+    if (byKey.has(located.key)) return byKey.get(located.key);
+    let stat;
+    try {
+      stat = await fs.promises.stat(located.full);
+    } catch (err) {
+      return null;
+    }
+    if (!stat.isFile() || stat.size <= 0) return null;
+    if (total + stat.size > limit) throw imageTooLargeError(limit);
+    total += stat.size;
+    const ref = String(files.length);
+    files.push({ ref: ref, full: located.full, mime: located.mime, size: stat.size });
+    byKey.set(located.key, ref);
+    return ref;
+  }
+
   const byPage = new Map();
   pages.forEach((page) => byPage.set(page.id, []));
   for (const choice of choices) {
@@ -254,7 +279,7 @@ async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
     list.push({
       text: choice.choice_text || '',
       to: choice.to_page_id,
-      image: await embedder.embed(choice.choice_image),
+      image: await assign(choice.choice_image),
     });
   }
   const outPages = [];
@@ -265,7 +290,7 @@ async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
       : (page.image_path ? [{ image_path: page.image_path, width: null, height: null, alt_text: '' }] : []);
     const images = [];
     for (const row of sources) {
-      const ref = await embedder.embed(row.image_path);
+      const ref = await assign(row.image_path);
       if (ref == null) continue;
       images.push({
         ref: ref,
@@ -278,7 +303,7 @@ async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
       id: page.id,
       title: page.title || '',
       text: page.text_content || '',
-      image: images.length ? images[0].ref : await embedder.embed(page.image_path),
+      image: images.length ? images[0].ref : null,
       images: images,
       is_start: page.is_start ? 1 : 0,
       choices: byPage.get(page.id) || [],
@@ -288,8 +313,9 @@ async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
     id: comic.id,
     title: comic.title || 'Untitled',
     author: (authorRow && authorRow.username) || '',
-    images: embedder.images,
     pages: outPages,
+    files: files,
+    totalBytes: total,
   };
 }
 
@@ -449,34 +475,170 @@ const CSS = [
   'footer.stamp{margin-top:2.5rem;text-align:center;font-size:11px;color:#94a3b8;opacity:.4}',
 ].join('');
 
-function offlineHtmlParts(payload, buyerName) {
-  const title = escapeHtml(payload.title || 'Story');
+function offlineHtmlHead(story, buyerName) {
+  const title = escapeHtml(story.title || 'Story');
   const buyer = escapeHtml(buyerName || 'reader');
-  const parts = [];
-  parts.push('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<title>' + title + '</title><style>' + CSS + '</style></head><body><main>'
     + '<h1 id="title"></h1><p id="by"></p><p id="page-title"></p><p id="progress"></p>'
     + '<div id="pic-stack"></div><img id="pic" alt="" hidden>'
     + '<p id="text"></p><div id="choices"></div>'
     + '<footer class="stamp">Copy for ' + buyer + '</footer>'
-    + '</main><script type="application/json" id="pyp-story">');
-  parts.push(safeJson(payload));
-  parts.push('</script><script>' + READER_JS + '</script></body></html>');
-  return parts;
+    + '</main><script type="application/json" id="pyp-story">';
 }
 
 function buildOfflineHtml(payload, buyerName) {
-  return offlineHtmlParts(payload, buyerName).join('');
+  const images = (payload && payload.images) || {};
+  let json = '{"id":' + JSON.stringify(payload && payload.id)
+    + ',"title":' + safeJson((payload && payload.title) || '')
+    + ',"author":' + safeJson((payload && payload.author) || '')
+    + ',"images":{';
+  Object.keys(images).forEach((ref, index) => {
+    if (index) json += ',';
+    json += JSON.stringify(ref) + ':' + safeJson(images[ref]);
+  });
+  json += '},"pages":' + safeJson((payload && payload.pages) || []) + '}';
+  return offlineHtmlHead(payload || {}, buyerName) + json
+    + '</script><script>' + READER_JS + '</script></body></html>';
 }
 
-function writeOfflineHtml(res, payload, buyerName) {
-  const parts = offlineHtmlParts(payload, buyerName);
-  for (let i = 0; i < parts.length; i++) res.write(parts[i]);
-  res.end();
+function createResponseWriter(res) {
+  const handles = new Set();
+  let closed = false;
+  function markClosed() {
+    if (res.writableFinished) return;
+    closed = true;
+    handles.forEach((handle) => {
+      try { handle.close && handle.close(); } catch (err) {}
+      try { handle.destroy && handle.destroy(); } catch (err) {}
+    });
+  }
+  if (res.on) res.on('close', markClosed);
+  return {
+    closed() { return closed; },
+    track(handle) { handles.add(handle); return handle; },
+    async write(chunk) {
+      if (closed) {
+        const err = new Error('client closed');
+        err.code = 'CLIENT_CLOSED';
+        throw err;
+      }
+      const ok = res.write(chunk);
+      if (ok !== false) return;
+      await new Promise((resolve, reject) => {
+        const finish = (failed) => {
+          if (res.off) {
+            res.off('drain', onDrain);
+            res.off('close', onClose);
+          }
+          if (failed) {
+            closed = true;
+            const err = new Error('client closed');
+            err.code = 'CLIENT_CLOSED';
+            reject(err);
+            return;
+          }
+          resolve();
+        };
+        const onDrain = () => finish(false);
+        const onClose = () => finish(true);
+        res.on('drain', onDrain);
+        res.on('close', onClose);
+      });
+    },
+  };
 }
 
-async function renderOfflineDownload(db, options) {
+async function streamFileBase64(filePath, writer) {
+  const handle = writer.track(await fs.promises.open(filePath, 'r'));
+  const size = 48 * 1024;
+  const buf = Buffer.alloc(size);
+  let pos = 0;
+  let carry = Buffer.alloc(0);
+  try {
+    while (!writer.closed()) {
+      const read = await handle.read(buf, 0, size, pos);
+      if (!read.bytesRead) break;
+      pos += read.bytesRead;
+      const piece = carry.length
+        ? Buffer.concat([carry, buf.subarray(0, read.bytesRead)])
+        : Buffer.from(buf.subarray(0, read.bytesRead));
+      const whole = piece.length - (piece.length % 3);
+      if (whole) await writer.write(piece.subarray(0, whole).toString('base64'));
+      carry = Buffer.from(piece.subarray(whole));
+    }
+    if (carry.length) await writer.write(carry.toString('base64'));
+  } finally {
+    try { await handle.close(); } catch (err) {}
+  }
+}
+
+async function streamOfflineHtml(res, story, buyerName) {
+  const writer = createResponseWriter(res);
+  await writer.write(offlineHtmlHead(story, buyerName));
+  await writer.write('{"id":' + JSON.stringify(story.id)
+    + ',"title":' + safeJson(story.title || '')
+    + ',"author":' + safeJson(story.author || '')
+    + ',"images":{');
+  const files = story.files || [];
+  for (let i = 0; i < files.length; i++) {
+    if (writer.closed()) {
+      const err = new Error('client closed');
+      err.code = 'CLIENT_CLOSED';
+      throw err;
+    }
+    if (i) await writer.write(',');
+    const file = files[i];
+    await writer.write(JSON.stringify(file.ref) + ':"');
+    if (file.inline) {
+      await writer.write(file.inline);
+    } else {
+      await writer.write('data:' + file.mime + ';base64,');
+      await streamFileBase64(file.full, writer);
+    }
+    await writer.write('"');
+  }
+  await writer.write('},"pages":' + safeJson(story.pages || []) + '}');
+  await writer.write('</script><script>' + READER_JS + '</script></body></html>');
+  if (!writer.closed() && typeof res.end === 'function') res.end();
+}
+
+function collectResponse() {
+  const chunks = [];
+  const listeners = {};
+  return {
+    chunks: chunks,
+    writableFinished: false,
+    write(chunk) {
+      chunks.push(String(chunk));
+      return this.flowing !== false;
+    },
+    end() { this.writableFinished = true; },
+    on(event, fn) {
+      listeners[event] = listeners[event] || [];
+      listeners[event].push(fn);
+    },
+    off(event, fn) {
+      listeners[event] = (listeners[event] || []).filter((item) => item !== fn);
+    },
+    emit(event) {
+      (listeners[event] || []).forEach((fn) => fn());
+    },
+    text() { return chunks.join(''); },
+  };
+}
+
+function offlineHeaders(comic) {
+  return {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="' + safeFilename(comic.title, comic.id) + '"',
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+}
+
+async function prepareOfflineDownload(db, options) {
   const user = options && options.user;
   const comicId = options && options.comicId;
   const uploadsRoot = options && options.uploadsRoot;
@@ -493,26 +655,41 @@ async function renderOfflineDownload(db, options) {
   `).get(user.id, comic.id));
   const decision = decideOfflineAccess({ comic, user, hasFullPurchase });
   if (!decision.ok) return decision;
-  let payload;
+  let story;
   try {
-    payload = await loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes);
+    story = await planOfflineStory(db, comic, uploadsRoot, maxImageBytes);
   } catch (err) {
     if (err && err.status === 413) return { ok: false, status: 413, error: err.message };
     throw err;
   }
-  const name = buyerLabel(user);
   return {
     ok: true,
     status: 200,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="' + safeFilename(comic.title, comic.id) + '"',
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
+    headers: offlineHeaders(comic),
+    story: story,
+    buyerName: buyerLabel(user),
+  };
+}
+
+async function renderOfflineDownload(db, options) {
+  const prepared = await prepareOfflineDownload(db, options);
+  if (!prepared.ok) return prepared;
+  const collector = collectResponse();
+  await streamOfflineHtml(collector, prepared.story, prepared.buyerName);
+  return {
+    ok: true,
+    status: 200,
+    headers: prepared.headers,
+    body: collector.text(),
+    story: prepared.story,
+    payload: {
+      id: prepared.story.id,
+      title: prepared.story.title,
+      author: prepared.story.author,
+      pages: prepared.story.pages,
+      images: {},
     },
-    body: buildOfflineHtml(payload, name),
-    payload: payload,
-    buyerName: name,
+    buyerName: prepared.buyerName,
   };
 }
 
@@ -528,7 +705,9 @@ module.exports = {
   escapeHtml,
   safeJson,
   buildOfflineHtml,
-  writeOfflineHtml,
+  prepareOfflineDownload,
+  streamOfflineHtml,
+  collectResponse,
   readerPathLabel,
   renderOfflineDownload,
   localComicImagePath,

@@ -76,7 +76,8 @@ async function testMigrationAndMirror() {
   assert.strictEqual(db.prepare('SELECT image_path FROM pages WHERE id = 1').get().image_path, '/uploads/comics/1/a.png');
 
   const ids = listed.map((item) => item.id);
-  assert.strictEqual(pageImages.reorderImages(db, 1, [ids[2], ids[0], ids[1]]), true);
+  assert.deepStrictEqual(pageImages.reorderImages(db, 1, [ids[2], ids[0], ids[1]]), { ok: true, changed: true });
+  assert.deepStrictEqual(pageImages.reorderImages(db, 1, [ids[2], ids[0], ids[1]]), { ok: true, changed: false });
   listed = pageImages.listImagesForPages(db, [1]).get(1);
   assert.deepStrictEqual(listed.map((item) => item.url), [
     '/uploads/comics/1/c.png',
@@ -84,10 +85,12 @@ async function testMigrationAndMirror() {
     '/uploads/comics/1/b.png',
   ]);
   assert.strictEqual(db.prepare('SELECT image_path FROM pages WHERE id = 1').get().image_path, '/uploads/comics/1/c.png');
-  assert.strictEqual(pageImages.reorderImages(db, 1, [ids[0]]), false);
-  assert.strictEqual(pageImages.reorderImages(db, 1, [ids[0], ids[0], ids[1]]), false);
+  assert.deepStrictEqual(pageImages.reorderImages(db, 1, [ids[0]]), { ok: false, changed: false });
+  assert.deepStrictEqual(pageImages.reorderImages(db, 1, [ids[0], ids[0], ids[1]]), { ok: false, changed: false });
 
-  assert.strictEqual(pageImages.setAltText(db, 1, listed[1].id, 'A doorway'), true);
+  assert.deepStrictEqual(pageImages.setAltText(db, 1, listed[1].id, 'A doorway'), { found: true, changed: true });
+  assert.deepStrictEqual(pageImages.setAltText(db, 1, listed[1].id, 'A doorway'), { found: true, changed: false });
+  assert.deepStrictEqual(pageImages.setAltText(db, 1, 99999, 'Nope'), { found: false, changed: false });
   listed = pageImages.listImagesForPages(db, [1]).get(1);
   assert.strictEqual(listed[1].alt, 'A doorway');
 

@@ -615,6 +615,102 @@ async function testMultiImagePages() {
   console.log('PASS multi-image pages embed every image in order');
 }
 
+async function testStreamingBackpressure() {
+  const db = baseDb();
+  const people = seedStory(db, { allow: 1, purchased: true });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pyp-offline-stream-'));
+  fs.mkdirSync(path.join(root, '5'), { recursive: true });
+  fs.writeFileSync(path.join(root, '5', 'dot.png'), PNG);
+  db.exec(`
+    CREATE TABLE page_images (
+      id INTEGER PRIMARY KEY,
+      page_id INTEGER,
+      image_path TEXT,
+      position INTEGER,
+      width INTEGER,
+      height INTEGER,
+      alt_text TEXT DEFAULT ''
+    );
+  `);
+  db.prepare('INSERT INTO page_images (id, page_id, image_path, position, width, height, alt_text) VALUES (1, 10, ?, 0, 1, 1, ?)').run('/uploads/comics/5/dot.png', 'Plain <alt>');
+  const prepared = await offline.prepareOfflineDownload(db, {
+    user: people.buyer,
+    comicId: 5,
+    uploadsRoot: root,
+  });
+  assert.strictEqual(prepared.ok, true, prepared.error);
+  const sink = offline.collectResponse();
+  let waiting = false;
+  const original = sink.write.bind(sink);
+  let writes = 0;
+  sink.write = function (chunk) {
+    writes += 1;
+    const ok = original(chunk);
+    if (writes === 2) {
+      waiting = true;
+      sink.flowing = false;
+      setTimeout(() => {
+        sink.flowing = true;
+        sink.emit('drain');
+      }, 15);
+      return false;
+    }
+    return ok;
+  };
+  await offline.streamOfflineHtml(sink, prepared.story, prepared.buyerName);
+  assert.strictEqual(waiting, true);
+  const html = sink.text();
+  const start = html.indexOf('<script type="application/json" id="pyp-story">');
+  const end = html.indexOf('</script>', start);
+  const json = JSON.parse(html.slice(start + '<script type="application/json" id="pyp-story">'.length, end));
+  assert.strictEqual(json.pages[0].images[0].alt, 'Plain <alt>');
+  assert.ok(json.images['0'].startsWith('data:image/png;base64,'));
+  assert.strictEqual(prepared.story.files.length, 1);
+
+  const closing = offline.collectResponse();
+  let closed = false;
+  const big = path.join(root, '5', 'big.png');
+  fs.writeFileSync(big, Buffer.alloc(200000, 7));
+  prepared.story.files[0].full = big;
+  const opened = [];
+  const realOpen = fs.promises.open.bind(fs.promises);
+  fs.promises.open = async function () {
+    const handle = await realOpen.apply(fs.promises, arguments);
+    const record = { closed: false, destroyed: false };
+    const realClose = handle.close.bind(handle);
+    handle.close = async function () {
+      record.closed = true;
+      return realClose();
+    };
+    handle.destroy = function () {
+      record.destroyed = true;
+    };
+    opened.push(record);
+    return handle;
+  };
+  closing.write = function (chunk) {
+    if (!closed && opened.length) {
+      closed = true;
+      setTimeout(() => closing.emit('close'), 5);
+      return false;
+    }
+    return true;
+  };
+  let threw = false;
+  try {
+    await offline.streamOfflineHtml(closing, prepared.story, 'reader');
+  } catch (err) {
+    threw = err && err.code === 'CLIENT_CLOSED';
+  } finally {
+    fs.promises.open = realOpen;
+  }
+  assert.strictEqual(threw, true);
+  assert.ok(opened.length >= 1);
+  assert.ok(opened.every((record) => record.closed || record.destroyed));
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log('PASS offline HTML streams with backpressure and stops when the client closes');
+}
+
 async function main() {
   testMigrationRerunnable();
   await testAccess();
@@ -624,6 +720,7 @@ async function main() {
   testReaderPathCounter();
   testOfflineBadge();
   await testMultiImagePages();
+  await testStreamingBackpressure();
   console.log('ALL PASS');
 }
 
