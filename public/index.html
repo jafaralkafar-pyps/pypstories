@@ -138,15 +138,12 @@
       #navbar .h-14, #navbar .h-16 { height: 3.5rem; }
       /* Hero */
       #home-hero h1 { font-size: 1.75rem !important; line-height: 1.1; }
-      /* Reader: make back button stack nicely */
+      /* Choices fill the footer now that Step Back lives in the header */
       #reader-choices-row {
         flex-direction: column;
       }
-      #reader-choices-row > button {
-        width: 100% !important;
-        min-width: auto !important;
-        min-height: 36px !important;
-        margin-bottom: 4px;
+      #reader-choices {
+        width: 100%;
       }
       /* Editor header */
       #editor-section > div.mb-4 > div {
@@ -415,6 +412,7 @@
       height: 100%;
       min-height: 0;
       overflow: hidden;
+      position: relative;
     }
     #reader-scroll {
       flex: 1 1 auto;
@@ -428,6 +426,153 @@
       max-height: 40vh;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
+    }
+
+    #reader-header {
+      min-width: 0;
+      gap: 0.5rem;
+    }
+    #reader-header-meta {
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+    }
+    #reader-comic-title,
+    #reader-author {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #reader-header-actions {
+      flex-shrink: 0;
+    }
+    #reader-progress {
+      font-variant-numeric: tabular-nums;
+      min-width: 3.75em;
+      text-align: right;
+    }
+    .reader-back-slot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 5.75rem;
+      min-height: 36px;
+    }
+    #reader-back-btn {
+      min-height: 36px;
+    }
+    .reader-back-icon {
+      display: none;
+    }
+    #reader-close,
+    #reader-restart,
+    #reader-back-btn {
+      flex-shrink: 0;
+    }
+    @media (max-width: 639px) {
+      .reader-back-slot {
+        min-width: 36px;
+      }
+      #reader-back-btn {
+        min-width: 36px;
+        min-height: 36px;
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+      }
+      .reader-back-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .reader-back-icon {
+        display: block;
+      }
+      #reader-close,
+      #reader-restart {
+        min-height: 36px;
+      }
+      #reader-header {
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+      }
+    }
+    #reader-end-sentinel {
+      height: 1px;
+      width: 100%;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .reader-sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    #reader-modal {
+      --reader-choice-slide-ms: 360ms;
+      --reader-choice-fade-ms: 160ms;
+    }
+    #reader-modal.reader-choices-awaiting #reader-choices-footer,
+    #reader-modal.reader-choices-shown #reader-choices-footer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 3;
+      width: auto;
+      background: #0f172a;
+      border-top: 1px solid #1e293b;
+      box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+    #reader-modal.reader-choices-awaiting #reader-choices-footer {
+      transform: translateY(100%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #reader-modal.reader-choices-shown #reader-choices-footer {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    #reader-modal.reader-choices-animate #reader-choices-footer {
+      transition: transform var(--reader-choice-slide-ms) ease-out, opacity var(--reader-choice-slide-ms) ease-out;
+    }
+    #reader-modal.reader-choices-fade #reader-choices-footer {
+      transition: opacity var(--reader-choice-fade-ms) ease;
+    }
+    #reader-modal.reader-choices-instant #reader-choices-footer {
+      transition: none;
+    }
+    #reader-scroll:focus {
+      outline: 2px solid #64748b;
+      outline-offset: -2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #reader-modal.reader-choices-awaiting #reader-choices-footer,
+      #reader-modal.reader-choices-shown #reader-choices-footer,
+      #reader-modal.reader-choices-animate #reader-choices-footer,
+      #reader-modal.reader-choices-fade #reader-choices-footer {
+        transform: none;
+        transition: opacity 150ms ease;
+      }
+      #reader-modal.reader-choices-awaiting #reader-choices-footer {
+        opacity: 0;
+      }
+      #reader-modal.reader-choices-instant #reader-choices-footer {
+        transition: none;
+      }
     }
 
     /* ——— Centered dialogs: fit viewport, body scrolls ——— */
@@ -764,20 +909,28 @@
          class="w-full h-full bg-slate-900 border border-slate-700 flex flex-col min-h-0">
       
       <!-- Reader Header -->
-      <div class="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-800 flex items-center justify-between flex-shrink-0">
-        <div>
+      <div id="reader-header" class="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-800 flex items-center justify-between flex-shrink-0">
+        <div id="reader-header-meta">
           <div id="reader-comic-title" class="font-semibold text-sm sm:text-base"></div>
           <div id="reader-author" class="text-xs text-slate-400"></div>
         </div>
-        <div class="flex items-center gap-1 sm:gap-3 text-xs sm:text-sm">
+        <div id="reader-header-actions" class="flex items-center gap-1 sm:gap-3 text-xs sm:text-sm">
           <div id="reader-progress" class="text-slate-400"></div>
+          <span class="reader-back-slot">
+            <button type="button" id="reader-back-btn" class="hidden px-3 sm:px-4 py-1 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs sm:text-sm" aria-label="Step Back to the previous page" title="Step Back to the previous page">
+              <span class="reader-back-label">Step Back</span>
+              <svg class="reader-back-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </button>
+          </span>
           <button type="button" id="reader-close" class="text-slate-400 hover:text-white px-2 sm:px-3 py-1">Close</button>
           <button type="button" id="reader-restart" class="px-3 sm:px-4 py-1 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs sm:text-sm">Restart</button>
         </div>
       </div>
 
       <!-- Story Content -->
-      <div id="reader-scroll" class="p-4 sm:p-6 bg-slate-950">
+      <div id="reader-scroll" class="p-4 sm:p-6 bg-slate-950" tabindex="0" role="region" aria-label="Story page">
         <div id="reader-content" class="max-w-4xl mx-auto px-1">
           <div id="reader-image-container" class="mb-6 rounded-2xl overflow-hidden border border-slate-800 bg-slate-900">
             <img id="reader-image" class="w-full h-auto block" style="display:none">
@@ -790,19 +943,16 @@
 
           <!-- Max 1 AdSense unit per reader page (between text and choices) -->
           <div id="reader-ad" class="my-6 text-center hidden" aria-label="Advertisement"></div>
+          <div id="reader-end-sentinel" aria-hidden="true"></div>
         </div>
       </div>
 
       <!-- Choices (compact footer — thumbs only, never full page art) -->
+      <div id="reader-choices-live" class="reader-sr-only" aria-live="polite"></div>
       <div id="reader-choices-footer" class="p-3 sm:p-4 border-t border-slate-800 bg-slate-900">
         <div class="max-w-[720px] mx-auto">
           <div class="flex flex-col sm:flex-row gap-2 sm:gap-3 items-stretch" id="reader-choices-row">
-            <button id="reader-back-btn"
-                    class="hidden px-3 py-1.5 sm:py-0 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 rounded-2xl text-xs sm:text-sm font-medium flex-shrink-0 flex items-center justify-center border border-slate-700 min-h-[36px] sm:min-h-[42px] w-full sm:w-auto"
-                    style="min-width: 5rem;">
-              Go Back
-            </button>
-            <div id="reader-choices" class="flex-1 space-y-2"></div>
+            <div id="reader-choices" class="flex-1 space-y-2 w-full"></div>
           </div>
         </div>
       </div>
@@ -929,6 +1079,7 @@
     <script src="/js/notices.js"></script>
     <script src="/js/markdown-lite.js"></script>
     <script src="/js/upload-limits.js"></script>
+    <script src="/js/reader-choice-reveal.js"></script>
     <script src="/js/app.js"></script>
 </body>
 </html>
