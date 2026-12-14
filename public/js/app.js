@@ -4054,6 +4054,40 @@
     let choicesMade = 0;
     const FREE_CHOICES = 1;
     let pageHistory = [];
+    const STEP_BACK_LABEL = 'Step Back';
+
+    function applyStepBackLabel() {
+      const btn = document.getElementById('reader-back-btn');
+      if (!btn) return;
+      const label = btn.querySelector('.reader-back-label');
+      if (label) label.textContent = STEP_BACK_LABEL;
+      const accessible = STEP_BACK_LABEL + ' to the previous page';
+      btn.setAttribute('aria-label', accessible);
+      btn.setAttribute('title', accessible);
+    }
+
+    function hideReaderBackButton() {
+      const backBtn = document.getElementById('reader-back-btn');
+      if (!backBtn) return;
+      backBtn.classList.add('hidden');
+      backBtn.setAttribute('tabindex', '-1');
+      backBtn.setAttribute('aria-hidden', 'true');
+      backBtn.onclick = null;
+    }
+
+    function notifyChoiceReveal(page, opts) {
+      if (!window.PypChoiceReveal) return;
+      try {
+        window.PypChoiceReveal.onPageRendered(page, opts || {});
+      } catch (e) {
+        try { window.PypChoiceReveal.revealNow(); } catch (err) {}
+      }
+    }
+
+    function revealChoicesNow() {
+      if (!window.PypChoiceReveal) return;
+      try { window.PypChoiceReveal.revealNow(); } catch (e) {}
+    }
 
     function clearReaderSurface() {
       const img = document.getElementById('reader-image');
@@ -4092,6 +4126,8 @@
       const pagesRes = await fetch(`/api/comics/${comicId}/pages`);
       if (!pagesRes.ok) {
         showSampleEndedPaywall();
+        hideReaderBackButton();
+        revealChoicesNow();
         return false;
       }
       const data = await pagesRes.json().catch(() => ({}));
@@ -4676,8 +4712,12 @@
         document.getElementById('reader-comic-title').textContent = 'Story';
         document.getElementById('reader-author').textContent = '';
         document.getElementById('reader-modal').classList.remove('hidden');
+        if (window.PypChoiceReveal) window.PypChoiceReveal.onReaderOpened();
+        pageHistory = [];
+        hideReaderBackButton();
         clearReaderSurface();
         showSampleEndedPaywall();
+        revealChoicesNow();
         return;
       }
       readerComic = await res.json();
@@ -4693,8 +4733,12 @@
         document.getElementById('reader-comic-title').textContent = (readerComic.title || 'Story') + (lockedPrice ? ` ($${lockedPrice})` : '');
         document.getElementById('reader-author').textContent = readerComic.author ? ('by ' + readerComic.author) : '';
         document.getElementById('reader-modal').classList.remove('hidden');
+        if (window.PypChoiceReveal) window.PypChoiceReveal.onReaderOpened();
+        pageHistory = [];
+        hideReaderBackButton();
         clearReaderSurface();
         showSampleEndedPaywall();
+        revealChoicesNow();
         return;
       }
       const data = await pagesRes.json();
@@ -4737,10 +4781,16 @@
 
       const isOwner = currentUser && readerComic.author === currentUser.username;
       const displayPrice = readerComic.price && !isOwner ? readerComic.price : null;
-      document.getElementById('reader-comic-title').textContent = readerComic.title + (displayPrice ? ` ($${displayPrice})` : '');
-      document.getElementById('reader-author').innerHTML = `by <span class="text-slate-400">${readerComic.author}</span>`;
+      const titleEl = document.getElementById('reader-comic-title');
+      titleEl.textContent = readerComic.title + (displayPrice ? ` (${displayPrice})` : '');
+      titleEl.setAttribute('title', titleEl.textContent);
+      const authorEl = document.getElementById('reader-author');
+      authorEl.innerHTML = `by <span class="text-slate-400">${readerComic.author}</span>`;
+      authorEl.setAttribute('title', authorEl.textContent);
 
       document.getElementById('reader-modal').classList.remove('hidden');
+      if (window.PypChoiceReveal) window.PypChoiceReveal.onReaderOpened();
+      applyStepBackLabel();
 
       // Find start
       let start = readerAllPages.find(p => p.is_start);
@@ -4754,6 +4804,8 @@
         document.getElementById('reader-choices').innerHTML = '';
         const scrollContainer = document.getElementById('reader-scroll');
         if (scrollContainer) scrollContainer.scrollTop = 0;
+        hideReaderBackButton();
+        revealChoicesNow();
       }
     }
 
@@ -4768,6 +4820,8 @@
       if (!page || page.error || page.id == null) {
         clearReaderSurface();
         showSampleEndedPaywall();
+        hideReaderBackButton();
+        revealChoicesNow();
         return;
       }
       currentReaderPage = page;
@@ -4806,11 +4860,14 @@
 
       document.getElementById('reader-progress').textContent = readerPathLabel(pageHistory.length + 1);
 
-      // Side "Go Back" button next to choices (height matches the choices stack dynamically)
+      // Step Back stays in the header and is shown only from Step 2 onward.
+      applyStepBackLabel();
       const backBtn = document.getElementById('reader-back-btn');
       if (backBtn) {
         if (pageHistory.length > 0) {
           backBtn.classList.remove('hidden');
+          backBtn.removeAttribute('tabindex');
+          backBtn.removeAttribute('aria-hidden');
           backBtn.onclick = () => {
             if (pageHistory.length > 0) {
               const prev = pageHistory.pop();
@@ -4818,8 +4875,7 @@
             }
           };
         } else {
-          backBtn.classList.add('hidden');
-          backBtn.onclick = null;
+          hideReaderBackButton();
         }
       }
 
@@ -4831,6 +4887,7 @@
       const isSampleLimited = !hasPurchasedComic && choicesMade >= FREE_CHOICES && readerComic && readerComic.price && !isFirstPage;
       if (isSampleLimited || page.locked) {
         showSampleEndedPaywall();
+        notifyChoiceReveal(page, { comicId: readerComic && readerComic.id });
         return;
       }
 
@@ -4840,6 +4897,7 @@
         end.textContent = '— The End —';
         choicesContainer.appendChild(end);
         appendEndingCard(choicesContainer);
+        notifyChoiceReveal(page, { comicId: readerComic && readerComic.id });
         return;
       }
 
@@ -4902,6 +4960,7 @@
 
           if (choice.locked || choice.to_page_id == null || choice.to_page_id === '') {
             showSampleEndedPaywall();
+            revealChoicesNow();
             return;
           }
 
@@ -4914,11 +4973,13 @@
             const r = await fetch(`/api/pages/${choice.to_page_id}`);
             if (!r.ok) {
               showSampleEndedPaywall();
+              revealChoicesNow();
               return;
             }
             const fresh = await r.json();
             if (!fresh || fresh.error || fresh.id == null) {
               showSampleEndedPaywall();
+              revealChoicesNow();
               return;
             }
             const existingIdx = readerAllPages.findIndex(p => p.id === fresh.id);
@@ -4927,10 +4988,12 @@
             renderReaderPage(fresh);
           } catch (e) {
             showSampleEndedPaywall();
+            revealChoicesNow();
           }
         };
         choicesContainer.appendChild(btn);
       });
+      notifyChoiceReveal(page, { comicId: readerComic && readerComic.id });
     }
 
     async function purchaseComic(comicId) {
@@ -5109,11 +5172,16 @@
     function closeReader() {
       document.getElementById('reader-modal').classList.add('hidden');
       pageHistory = [];
+      hideReaderBackButton();
+      if (window.PypChoiceReveal) {
+        try { window.PypChoiceReveal.onReaderClosed(); } catch (e) {}
+      }
       restorePreviousView();
     }
 
     // Init
     async function init() {
+      applyStepBackLabel();
       if (typeof window.ensurePrivatePanels === 'function') window.ensurePrivatePanels();
       wireCheckInbox();
       initTailwind();
