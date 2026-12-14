@@ -174,6 +174,11 @@ function main() {
   assert.ok(header.indexOf('reader-progress') < header.indexOf('reader-back-btn'));
   assert.ok(header.indexOf('reader-back-btn') < header.indexOf('reader-close'));
   assert.ok(header.indexOf('reader-close') < header.indexOf('reader-restart'));
+  assert.ok(html.includes('white-space: nowrap'), 'Step Back stays on one line');
+  assert.ok(!/\.reader-back-slot\s*\{[^}]*width:\s*92px/.test(html), 'Step Back slot is not a fixed 92px width');
+  assert.ok(!/\.reader-back-slot\s*\{[^}]*width:\s*20px/.test(html), 'phone Step Back slot is not a fixed 20px width');
+  assert.ok(html.includes('reader-back-reserved'), 'hidden Step Back stays in the layout');
+  assert.ok(/#reader-back-btn\.reader-back-reserved[\s\S]*visibility:\s*hidden/.test(html), 'reserved Step Back is hidden with visibility');
 
   const appSrc = fs.readFileSync(appPath, 'utf8');
   assert.ok(appSrc.includes("const STEP_BACK_LABEL = 'Step Back'"), 'Step Back label lives in one constant');
@@ -181,6 +186,9 @@ function main() {
   assert.ok(/displayPrice\s*\?\s*`\s*\(\$\$\{displayPrice\}\)`/.test(appSrc), 'paid reader title keeps the dollar sign before the price');
   assert.ok(/lockedPrice\s*\?\s*`\s*\(\$\$\{lockedPrice\}\)`/.test(appSrc), 'locked reader title keeps the dollar sign before the price');
   assert.ok(!/displayPrice\s*\?\s*`\s*\(\$\{displayPrice\}\)`/.test(appSrc), 'paid reader title must not drop the dollar sign');
+  assert.ok(appSrc.includes("document.activeElement.id === 'reader-scroll'"), 'slash search also runs when the story area has focus');
+  assert.ok(appSrc.includes("backBtn.classList.contains('reader-back-reserved')"), 'focus returns when the hidden Step Back button still holds focus');
+  assert.ok(appSrc.includes("backBtn.classList.add('reader-back-reserved')"), 'Step Back is reserved with visibility instead of display none');
 
   assert.strictEqual(api.shouldAdjustScrollForReveal('animated'), true, 'slide reveal may keep the end above the footer');
   assert.strictEqual(api.shouldAdjustScrollForReveal('fade'), false, 'fade reveal must not scroll the page');
