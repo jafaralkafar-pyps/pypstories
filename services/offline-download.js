@@ -18,7 +18,7 @@ const IMAGE_MIME = {
   '.webp': 'image/webp',
 };
 
-const OFFLINE_IMAGE_BYTE_LIMIT = 40 * 1024 * 1024;
+const OFFLINE_IMAGE_BYTE_LIMIT = 150 * 1024 * 1024;
 
 function offlineImageTooLargeMessage(limitBytes) {
   const bytes = Number.isFinite(Number(limitBytes)) && Number(limitBytes) >= 0
@@ -211,12 +211,33 @@ function buyerLabel(user) {
   return (name || 'reader').slice(0, 80);
 }
 
+function loadPageImageRows(db, comicId) {
+  try {
+    return db.prepare(`
+      SELECT pi.page_id, pi.image_path, pi.position, pi.width, pi.height, pi.alt_text
+      FROM page_images pi
+      JOIN pages p ON p.id = pi.page_id
+      WHERE p.comic_id = ?
+      ORDER BY pi.page_id ASC, pi.position ASC, pi.id ASC
+    `).all(comicId);
+  } catch (err) {
+    return [];
+  }
+}
+
 async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
   const authorRow = db.prepare('SELECT username FROM users WHERE id = ?').get(comic.user_id);
   const pages = db.prepare(`
     SELECT id, title, text_content, image_path, is_start
     FROM pages WHERE comic_id = ? ORDER BY id ASC
   `).all(comic.id);
+  const imageRows = loadPageImageRows(db, comic.id);
+  const imagesByPage = new Map();
+  imageRows.forEach((row) => {
+    const key = Number(row.page_id);
+    if (!imagesByPage.has(key)) imagesByPage.set(key, []);
+    imagesByPage.get(key).push(row);
+  });
   const choices = db.prepare(`
     SELECT ch.from_page_id, ch.choice_text, ch.to_page_id, ch.choice_image
     FROM choices ch
@@ -238,11 +259,27 @@ async function loadOfflinePayload(db, comic, uploadsRoot, maxImageBytes) {
   }
   const outPages = [];
   for (const page of pages) {
+    const rows = imagesByPage.get(Number(page.id)) || [];
+    const sources = rows.length
+      ? rows
+      : (page.image_path ? [{ image_path: page.image_path, width: null, height: null, alt_text: '' }] : []);
+    const images = [];
+    for (const row of sources) {
+      const ref = await embedder.embed(row.image_path);
+      if (ref == null) continue;
+      images.push({
+        ref: ref,
+        width: row.width == null ? null : Number(row.width),
+        height: row.height == null ? null : Number(row.height),
+        alt: row.alt_text || '',
+      });
+    }
     outPages.push({
       id: page.id,
       title: page.title || '',
       text: page.text_content || '',
-      image: await embedder.embed(page.image_path),
+      image: images.length ? images[0].ref : await embedder.embed(page.image_path),
+      images: images,
       is_start: page.is_start ? 1 : 0,
       choices: byPage.get(page.id) || [],
     });
@@ -298,10 +335,51 @@ const READER_JS = [
   '    return src.indexOf("data:image/") === 0 ? src : "";',
   '  }',
   '  function showImage(ref) {',
-  '    var img = document.getElementById("pic");',
-  '    var src = lookupImage(ref);',
-  '    if (src) { img.src = src; img.hidden = false; }',
-  '    else { img.removeAttribute("src"); img.hidden = true; }',
+  '    showImages(ref ? [ref] : []);',
+  '  }',
+  '  function showImages(list) {',
+  '    var box = document.getElementById("pic-stack");',
+  '    var legacy = document.getElementById("pic");',
+  '    if (legacy) { legacy.hidden = true; legacy.removeAttribute("src"); }',
+  '    if (!box) return;',
+  '    while (box.firstChild) box.removeChild(box.firstChild);',
+  '    var items = list || [];',
+  '    var maxW = 0;',
+  '    var allKnown = items.length > 0;',
+  '    for (var n = 0; n < items.length; n++) {',
+  '      var item = items[n];',
+  '      var ref = item && item.ref != null ? item.ref : item;',
+  '      var src = lookupImage(ref);',
+  '      if (!src) continue;',
+  '      var img = document.createElement("img");',
+  '      img.className = "reader-strip-img";',
+  '      img.alt = item && item.alt ? String(item.alt) : "";',
+  '      img.decoding = "async";',
+  '      if (n < 2) img.loading = "eager";',
+  '      else img.loading = "lazy";',
+  '      if (n === 0) img.setAttribute("fetchpriority", "high");',
+  '      var w = item && Number(item.width);',
+  '      var h = item && Number(item.height);',
+  '      if (w > 0 && h > 0) {',
+  '        img.setAttribute("width", String(w));',
+  '        img.setAttribute("height", String(h));',
+  '        img.style.aspectRatio = w + " / " + h;',
+  '        if (w > maxW) maxW = w;',
+  '      } else {',
+  '        allKnown = false;',
+  '      }',
+  '      img.src = src;',
+  '      box.appendChild(img);',
+  '    }',
+  '    if (allKnown && maxW > 0) {',
+  '      box.style.maxWidth = maxW + "px";',
+  '      box.style.marginLeft = "auto";',
+  '      box.style.marginRight = "auto";',
+  '    } else {',
+  '      box.style.maxWidth = "";',
+  '      box.style.marginLeft = "";',
+  '      box.style.marginRight = "";',
+  '    }',
   '  }',
   '  function render(page) {',
   '    current = page;',
@@ -310,7 +388,7 @@ const READER_JS = [
   '    document.getElementById("progress").textContent = page ? readerPathLabel(history.length + 1) : "";',
   '    document.getElementById("page-title").textContent = page && page.title ? page.title : "";',
   '    document.getElementById("text").textContent = page ? (page.text || "") : "This story has no pages.";',
-  '    showImage(page && page.image);',
+  '    showImages(page && page.images && page.images.length ? page.images : (page && page.image ? [page.image] : []));',
   '    var box = document.getElementById("choices");',
   '    while (box.firstChild) box.removeChild(box.firstChild);',
   '    var nav = document.createElement("div");',
@@ -362,6 +440,8 @@ const CSS = [
   'h1{font-size:1.4rem;margin:0}',
   '#by,#progress,#page-title{color:#94a3b8;font-size:.9rem}',
   '#pic{max-width:100%;height:auto;margin:1rem 0;border-radius:12px}',
+  '#pic-stack{display:block;margin:1rem 0;padding:0;border:0;line-height:0;font-size:0;background:transparent}',
+  '#pic-stack img{display:block;width:100%;height:auto;margin:0;padding:0;border:0;max-width:none}',
   '#text{white-space:pre-wrap;line-height:1.55}',
   'button{display:block;width:100%;text-align:left;margin:.5rem 0;padding:.7rem .9rem;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font:inherit;cursor:pointer}',
   'button.minor{width:auto;display:inline-block;margin-right:.5rem}',
@@ -369,18 +449,31 @@ const CSS = [
   'footer.stamp{margin-top:2.5rem;text-align:center;font-size:11px;color:#94a3b8;opacity:.4}',
 ].join('');
 
-function buildOfflineHtml(payload, buyerName) {
+function offlineHtmlParts(payload, buyerName) {
   const title = escapeHtml(payload.title || 'Story');
   const buyer = escapeHtml(buyerName || 'reader');
-  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+  const parts = [];
+  parts.push('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
     + '<title>' + title + '</title><style>' + CSS + '</style></head><body><main>'
     + '<h1 id="title"></h1><p id="by"></p><p id="page-title"></p><p id="progress"></p>'
-    + '<img id="pic" alt="" hidden>'
+    + '<div id="pic-stack"></div><img id="pic" alt="" hidden>'
     + '<p id="text"></p><div id="choices"></div>'
     + '<footer class="stamp">Copy for ' + buyer + '</footer>'
-    + '</main><script type="application/json" id="pyp-story">' + safeJson(payload) + '</script>'
-    + '<script>' + READER_JS + '</script></body></html>';
+    + '</main><script type="application/json" id="pyp-story">');
+  parts.push(safeJson(payload));
+  parts.push('</script><script>' + READER_JS + '</script></body></html>');
+  return parts;
+}
+
+function buildOfflineHtml(payload, buyerName) {
+  return offlineHtmlParts(payload, buyerName).join('');
+}
+
+function writeOfflineHtml(res, payload, buyerName) {
+  const parts = offlineHtmlParts(payload, buyerName);
+  for (let i = 0; i < parts.length; i++) res.write(parts[i]);
+  res.end();
 }
 
 async function renderOfflineDownload(db, options) {
@@ -418,6 +511,8 @@ async function renderOfflineDownload(db, options) {
       'X-Content-Type-Options': 'nosniff',
     },
     body: buildOfflineHtml(payload, name),
+    payload: payload,
+    buyerName: name,
   };
 }
 
@@ -433,6 +528,7 @@ module.exports = {
   escapeHtml,
   safeJson,
   buildOfflineHtml,
+  writeOfflineHtml,
   readerPathLabel,
   renderOfflineDownload,
   localComicImagePath,

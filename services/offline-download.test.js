@@ -218,10 +218,10 @@ async function testUniqueImagesAndByteCap() {
   fs.writeFileSync(path.join(root, '5', 'dot.png'), PNG);
   const b64 = PNG.toString('base64');
   try {
-    assert.strictEqual(offline.OFFLINE_IMAGE_BYTE_LIMIT, 40 * 1024 * 1024);
+    assert.strictEqual(offline.OFFLINE_IMAGE_BYTE_LIMIT, 150 * 1024 * 1024);
     assert.strictEqual(
       offline.offlineImageTooLargeMessage(offline.OFFLINE_IMAGE_BYTE_LIMIT),
-      "This story's images are too large for an offline copy. The limit is 40 MB."
+      "This story's images are too large for an offline copy. The limit is 150 MB."
     );
 
     const once = await offline.renderOfflineDownload(db, {
@@ -526,6 +526,95 @@ function testOfflineBadge() {
   console.log('PASS offline badge only for stories that can be bought in full');
 }
 
+async function testMultiImagePages() {
+  const db = baseDb();
+  const people = seedStory(db, { allow: 1, purchased: true });
+  db.exec(`
+    CREATE TABLE page_images (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      page_id INTEGER NOT NULL,
+      image_path TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      width INTEGER,
+      height INTEGER,
+      alt_text TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pyp-offline-multi-'));
+  fs.mkdirSync(path.join(root, '5'), { recursive: true });
+  const a = Buffer.concat([PNG, Buffer.from('A')]);
+  const b = Buffer.concat([PNG, Buffer.from('B')]);
+  const c = Buffer.concat([PNG, Buffer.from('C')]);
+  fs.writeFileSync(path.join(root, '5', 'a.png'), a);
+  fs.writeFileSync(path.join(root, '5', 'b.png'), b);
+  fs.writeFileSync(path.join(root, '5', 'c.png'), c);
+  fs.writeFileSync(path.join(root, '5', 'dot.png'), PNG);
+  db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(10, '/uploads/comics/5/a.png', 0, 800, 100, '');
+  db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(10, '/uploads/comics/5/b.png', 1, 800, 120, 'Middle');
+  db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(10, '/uploads/comics/5/c.png', 2, 800, 140, '');
+  db.prepare('INSERT INTO page_images (page_id, image_path, position, width, height, alt_text) VALUES (?, ?, ?, ?, ?, ?)').run(11, '/uploads/comics/5/a.png', 0, 800, 100, '');
+  try {
+    const result = await offline.renderOfflineDownload(db, {
+      user: people.buyer,
+      comicId: 5,
+      uploadsRoot: root,
+    });
+    assert.strictEqual(result.ok, true, result.error);
+    const payload = result.payload;
+    assert.strictEqual(payload.pages[0].images.length, 3);
+    assert.strictEqual(payload.pages[0].images[0].ref, payload.pages[0].image);
+    assert.strictEqual(payload.pages[0].images[1].alt, 'Middle');
+    assert.strictEqual(payload.pages[0].images[0].ref, payload.pages[1].images[0].ref);
+    const html = result.body;
+    assert.ok(html.includes('id="pic-stack"'));
+    assert.ok(html.includes(a.toString('base64')));
+    assert.ok(html.includes(b.toString('base64')));
+    assert.ok(html.includes(c.toString('base64')));
+    assert.strictEqual(html.split(a.toString('base64')).length - 1, 1);
+    const order = [
+      html.indexOf(a.toString('base64')),
+      html.indexOf(b.toString('base64')),
+      html.indexOf(c.toString('base64')),
+    ];
+    assert.ok(order[0] < order[1] && order[1] < order[2]);
+
+    const legacy = baseDb();
+    const legacyPeople = seedStory(legacy, { allow: 1, purchased: true });
+    legacy.exec(`
+      CREATE TABLE page_images (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        page_id INTEGER NOT NULL,
+        image_path TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        width INTEGER,
+        height INTEGER,
+        alt_text TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    legacy.prepare('INSERT INTO page_images (page_id, image_path, position) VALUES (10, ?, 0)').run('/uploads/comics/5/dot.png');
+    const legacyResult = await offline.renderOfflineDownload(legacy, {
+      user: legacyPeople.buyer,
+      comicId: 5,
+      uploadsRoot: root,
+    });
+    assert.strictEqual(legacyResult.ok, true, legacyResult.error);
+    assert.strictEqual(legacyResult.payload.pages[0].images.length, 1);
+    assert.ok(legacyResult.body.includes(PNG.toString('base64')));
+
+    const refused = await offline.renderOfflineDownload(db, {
+      user: people.buyer,
+      comicId: 5,
+      uploadsRoot: root,
+      maxImageBytes: 1,
+    });
+    assert.strictEqual(refused.ok, false);
+    assert.strictEqual(refused.status, 413);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  console.log('PASS multi-image pages embed every image in order');
+}
+
 async function main() {
   testMigrationRerunnable();
   await testAccess();
@@ -534,6 +623,7 @@ async function main() {
   await testSymlinkEscape();
   testReaderPathCounter();
   testOfflineBadge();
+  await testMultiImagePages();
   console.log('ALL PASS');
 }
 

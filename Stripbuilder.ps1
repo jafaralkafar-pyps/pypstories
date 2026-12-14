@@ -1,6 +1,7 @@
 # Stripbuilder.ps1
 # Local helper: glue panel images into one vertical strip (ImageMagick).
 # Does NOT run on the website — for your PC only.
+# The site now accepts several images per page, so stitching panels into one strip is optional.
 #
 # Requires: ImageMagick (`magick` on PATH)
 #   winget install --id ImageMagick.ImageMagick -e
