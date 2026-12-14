@@ -455,12 +455,18 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 92px;
-      min-width: 92px;
+      flex-shrink: 0;
     }
     #reader-back-btn {
       box-sizing: border-box;
-      width: 100%;
+      white-space: nowrap;
+      width: auto;
+    }
+    #reader-back-btn.reader-back-reserved,
+    #reader-back-btn.reader-back-reserved.hidden {
+      display: inline-block !important;
+      visibility: hidden;
+      pointer-events: none;
     }
     .reader-back-icon {
       display: none;
@@ -471,16 +477,23 @@
       flex-shrink: 0;
     }
     @media (max-width: 639px) {
+      #reader-header {
+        gap: 0;
+      }
+      #reader-header-actions {
+        gap: 0.125rem;
+      }
       #reader-progress {
-        min-width: 2.35em;
+        min-width: 0;
       }
       .reader-back-slot {
-        width: 20px;
-        min-width: 20px;
+        width: auto;
+        min-width: 0;
       }
       #reader-back-btn {
         position: relative;
-        min-width: 20px;
+        width: auto;
+        min-width: 0;
         padding: 5px 3px;
         line-height: 0;
       }
@@ -921,7 +934,7 @@
         <div id="reader-header-actions" class="flex items-center gap-1 sm:gap-3 text-xs sm:text-sm">
           <div id="reader-progress" class="text-slate-400"></div>
           <span class="reader-back-slot">
-            <button type="button" id="reader-back-btn" class="hidden px-3 sm:px-4 py-1 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs sm:text-sm" aria-label="Step Back to the previous page" title="Step Back to the previous page">
+            <button type="button" id="reader-back-btn" class="reader-back-reserved px-3 sm:px-4 py-1 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs sm:text-sm" tabindex="-1" aria-hidden="true" aria-label="Step Back to the previous page" title="Step Back to the previous page">
               <span class="reader-back-label">Step Back</span>
               <svg class="reader-back-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path>
