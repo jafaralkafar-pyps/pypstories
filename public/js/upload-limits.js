@@ -61,20 +61,33 @@
     return '';
   }
 
-  function selectFiles(existing, incoming, limits) {
+  function selectFiles(existing, incoming, limits, options) {
     var rules = normalize(limits);
+    var mode = options && options.mode === 'one' ? 'one' : 'each';
     var accepted = [];
     var messages = [];
     var count = (existing || []).length;
     var bytes = 0;
     (existing || []).forEach(function (file) { bytes += Number(file.size) || 0; });
     var maxBatch = rules.max_batch_mb * 1024 * 1024;
+    var pageLimit = rules.max_page_images;
     var stoppedForCount = false;
+    if (mode === 'one' && count + (incoming || []).length > pageLimit) {
+      return {
+        accepted: [],
+        messages: ['A page can have at most ' + pageLimit + ' images. Remove some or start a new page.'],
+      };
+    }
     (incoming || []).forEach(function (file) {
       if (stoppedForCount) return;
       var problem = fileProblem(file, rules);
       if (problem) {
         messages.push(problem);
+        return;
+      }
+      if (mode === 'one') {
+        accepted.push(file);
+        count += 1;
         return;
       }
       if (count + 1 > rules.max_files) {

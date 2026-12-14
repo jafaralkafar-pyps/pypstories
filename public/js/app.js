@@ -2721,7 +2721,7 @@
         }
         list.innerHTML = chapters.map(ch => `
           <div class="flex flex-wrap items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5" data-chapter-id="${ch.id}">
-            <span class="flex-1 min-w-[8rem] font-medium">${ch.title}</span>
+            <span class="flex-1 min-w-[8rem] font-medium">${escapeHtml(ch.title)}</span>
             <span class="text-slate-400">$${(ch.price_cents / 100).toFixed(2)}</span>
             <button type="button" class="px-2 py-0.5 border border-slate-700 rounded-lg hover:bg-slate-800" data-ch-edit="${ch.id}">Edit</button>
             <button type="button" class="px-2 py-0.5 border border-red-900/50 text-red-300 rounded-lg hover:bg-red-950/40" data-ch-del="${ch.id}">Delete</button>
@@ -2792,7 +2792,7 @@
         div.className = `bg-slate-950 border ${page.is_start ? 'border-emerald-700' : 'border-slate-800'} rounded-2xl p-2 sm:p-3 text-sm flex gap-2 sm:gap-3 items-start`;
         
         const thumb = page.image_path 
-          ? `<img src="${page.image_path}" style="width:48px;height:48px;min-width:48px;" class="object-cover rounded-xl flex-shrink-0">`
+          ? `<img src="${escapeHtml(page.image_path)}" style="width:48px;height:48px;min-width:48px;" class="object-cover rounded-xl flex-shrink-0">`
           : `<div style="width:48px;height:48px;min-width:48px;" class="bg-slate-900 rounded-xl flex items-center justify-center text-lg flex-shrink-0">\u{1F4C4}</div>`;
 
         const choiceCount = page.choices ? page.choices.length : 0;
@@ -2805,12 +2805,12 @@
               ${page.is_start ? '<span class="text-[10px] px-1.5 py-px bg-emerald-900 text-emerald-400 rounded">START</span>' : ''}
               ${(page.images && page.images.length > 1) ? `<span class="text-[10px] px-1.5 py-px bg-slate-800 text-slate-300 rounded">x${page.images.length}</span>` : ''}
             </div>
-            <div class="text-xs text-slate-400 line-clamp-2 mt-0.5">${page.text_content || '(no text)'}</div>
+            <div class="text-xs text-slate-400 line-clamp-2 mt-0.5">${escapeHtml(page.text_content || '(no text)')}</div>
             <div class="text-[10px] mt-1 text-blue-400">${choiceCount} choice${choiceCount === 1 ? '' : 's'}</div>
             ${page.choices && page.choices.length > 0 ? `
               <div class="flex gap-1 mt-2">
                 ${page.choices.slice(0,3).map(ch => 
-                  ch.image ? `<img src="${ch.image}" class="w-8 h-8 object-cover rounded border border-slate-700">` : ''
+                  ch.image ? `<img src="${escapeHtml(ch.image)}" class="w-8 h-8 object-cover rounded border border-slate-700">` : ''
                 ).join('')}
               </div>` : ''}
           </div>
@@ -3038,9 +3038,13 @@
         });
       }
 
+      function uploadMode() {
+        return (modeEach && modeEach.checked) ? 'each' : 'one';
+      }
+
       function addFiles(newFiles) {
         const picked = window.PypUploads
-          ? window.PypUploads.selectFiles(selectedFiles, newFiles, limits)
+          ? window.PypUploads.selectFiles(selectedFiles, newFiles, limits, { mode: uploadMode() })
           : { accepted: newFiles, messages: [] };
         selectedFiles = selectedFiles.concat(picked.accepted);
         const message = picked.messages.join(' ');
@@ -3078,8 +3082,28 @@
         }
       };
 
-      if (modeOne) modeOne.addEventListener('change', updateSelectedUI);
-      if (modeEach) modeEach.addEventListener('change', updateSelectedUI);
+      function applyModeLimits() {
+        if (uploadMode() !== 'each') {
+          setUploadMessage(pageMessage, '');
+          if (uploadBtn) uploadBtn.disabled = false;
+          updateSelectedUI();
+          return;
+        }
+        const checked = window.PypUploads
+          ? window.PypUploads.selectFiles([], selectedFiles, limits, { mode: 'each' })
+          : { accepted: selectedFiles, messages: [] };
+        if (checked.messages.length) {
+          setUploadMessage(pageMessage, 'Each image becomes its own page: up to 25 images and 100 MB per batch. Remove some or switch back.');
+          if (uploadBtn) uploadBtn.disabled = true;
+        } else {
+          setUploadMessage(pageMessage, '');
+          if (uploadBtn) uploadBtn.disabled = false;
+        }
+        updateSelectedUI();
+      }
+
+      if (modeOne) modeOne.addEventListener('change', applyModeLimits);
+      if (modeEach) modeEach.addEventListener('change', applyModeLimits);
 
       cancelBtn.onclick = () => {
         selectedFiles.forEach(f => { /* urls auto GC */ });
@@ -3105,10 +3129,18 @@
         uploadBtn.disabled = true;
         cancelBtn.disabled = true;
 
-        function showUploadProgress(pct) {
-          const percent = Math.max(0, Math.min(100, Math.round(pct)));
+        let progressFileIndex = 1;
+        let progressFinishedBytes = 0;
+        function showUploadProgress(pct, fileEvent) {
           const count = selectedFiles.length;
-          const index = Math.min(count, Math.max(1, Math.ceil((percent / 100) * count)));
+          let percent = Math.max(0, Math.min(100, Math.round(pct)));
+          let index = Math.min(count, Math.max(1, Math.ceil((percent / 100) * count)));
+          if (fileEvent && fileEvent.onePage) {
+            const totalBytes = selectedFiles.reduce(function (sum, file) { return sum + (Number(file.size) || 0); }, 0) || 1;
+            const sent = progressFinishedBytes + (Number(fileEvent.loaded) || 0);
+            percent = Math.max(0, Math.min(100, Math.round((sent / totalBytes) * 100)));
+            index = fileEvent.index;
+          }
           if (progressWrap) progressWrap.classList.remove('hidden');
           if (progressBar) progressBar.style.width = percent + '%';
           if (progressLabel) {
@@ -3124,14 +3156,23 @@
           if (progressBar) progressBar.style.width = '0';
         }
 
-        function postForm(url, form) {
+        function postForm(url, form, progress) {
           return new Promise(function (resolve, reject) {
             const xhr = new XMLHttpRequest();
             xhr.open('POST', url);
             xhr.withCredentials = true;
             if (xhr.upload) {
               xhr.upload.onprogress = function (event) {
-                if (event.lengthComputable && event.total > 0) showUploadProgress((event.loaded / event.total) * 100);
+                if (!(event.lengthComputable && event.total > 0)) return;
+                if (progress && progress.onePage) {
+                  showUploadProgress(0, {
+                    onePage: true,
+                    index: progress.index,
+                    loaded: event.loaded,
+                  });
+                  return;
+                }
+                showUploadProgress((event.loaded / event.total) * 100);
               };
             }
             xhr.onload = function () {
@@ -3173,8 +3214,10 @@
             singleForm.append('title', title);
             singleForm.append('text_content', (textArea && textArea.value || '').trim());
             singleForm.append('is_start', (makeStart && makeStart.checked) ? '1' : '0');
-            if (progressLabel) progressLabel.textContent = 'Uploading 1 of ' + selectedFiles.length + '...';
-            const created = await postForm(`/api/comics/${editingComicId}/pages`, singleForm);
+            progressFileIndex = 1;
+            progressFinishedBytes = 0;
+            const created = await postForm(`/api/comics/${editingComicId}/pages`, singleForm, { onePage: true, index: 1 });
+            progressFinishedBytes += Number(selectedFiles[0].size) || 0;
             const page = created.data;
             if (!created.ok || page.error) {
               const uploadError = page.error || `Upload failed (HTTP ${created.status}).`;
@@ -3185,11 +3228,11 @@
             }
             let savedCount = 1;
             for (let i = 1; i < selectedFiles.length; i++) {
-              if (progressLabel) progressLabel.textContent = 'Uploading ' + (i + 1) + ' of ' + selectedFiles.length + '...';
-              if (progressBar) progressBar.style.width = Math.round(((i) / selectedFiles.length) * 100) + '%';
+              progressFileIndex = i + 1;
               const more = new FormData();
               more.append('images', selectedFiles[i]);
-              const appended = await postForm(`/api/pages/${page.id}/images`, more);
+              const appended = await postForm(`/api/pages/${page.id}/images`, more, { onePage: true, index: i + 1 });
+              progressFinishedBytes += Number(selectedFiles[i].size) || 0;
               if (!appended.ok || (appended.data && appended.data.error)) {
                 const failedName = selectedFiles[i].name;
                 const keepMessage = failedName + ' failed. The page was saved with the first ' + savedCount + ' image' + (savedCount === 1 ? '' : 's') + '.';
@@ -3475,7 +3518,7 @@
 
           <div class="mb-3">
             <label class="text-xs text-slate-400">Page Title / Name</label>
-            <input id="edit-page-title" type="text" value="${(page.title || '').replace(/"/g, '&quot;')}" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1">
+            <input id="edit-page-title" type="text" value="${escapeHtml(page.title || '')}" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1">
           </div>
 
           <div class="mb-4">
@@ -3496,7 +3539,7 @@
 
           <div class="mb-4">
             <label class="text-xs text-slate-400">Page text / caption</label>
-            <textarea id="edit-page-text" rows="4" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1">${(page.text_content || '').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</textarea>
+            <textarea id="edit-page-text" rows="4" class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-2 text-sm mt-1">${escapeHtml(page.text_content || '')}</textarea>
           </div>
 
           <div class="flex gap-3">
@@ -3569,8 +3612,8 @@
           alt.value = item.alt || '';
           alt.setAttribute('aria-label', 'Alt text for image ' + (index + 1));
           function saveAlt() {
-            if (item.id == null) return;
-            fetch('/api/pages/' + pageId + '/images/' + item.id, {
+            if (item.id == null) return Promise.resolve(false);
+            return fetch('/api/pages/' + pageId + '/images/' + item.id, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ alt: alt.value }),
@@ -3578,18 +3621,24 @@
               .then(function (result) {
                 if (!result.ok) {
                   setUploadMessage(editMessage, (result.data && result.data.error) || 'Could not save alt text');
-                  return;
+                  return false;
                 }
-                if (result.data && result.data.images) {
-                  editImages = result.data.images;
-                  item.alt = alt.value;
-                }
+                item.alt = alt.value;
+                const saved = result.data && result.data.images && result.data.images.find(function (image) {
+                  return Number(image.id) === Number(item.id);
+                });
+                if (saved) item.alt = saved.alt;
+                return true;
               }).catch(function () {
                 setUploadMessage(editMessage, 'Could not save alt text');
+                return false;
               });
           }
-          alt.addEventListener('change', saveAlt);
-          alt.addEventListener('blur', saveAlt);
+          let lastSavedAlt = alt.value;
+          alt.addEventListener('change', function () {
+            if (alt.value === lastSavedAlt) return;
+            saveAlt().then(function (saved) { if (saved) lastSavedAlt = alt.value; });
+          });
           meta.appendChild(label);
           meta.appendChild(alt);
           const actions = document.createElement('div');
@@ -4056,7 +4105,7 @@
         if (!p) return;
         const name = pageDisplayName(p);
         focusPreview.innerHTML = `
-          <img src="${p.image_path || ''}" class="w-8 h-8 object-cover rounded border border-slate-600 flex-shrink-0" onerror="this.style.display='none'">
+          <img src="${escapeHtml(p.image_path || '')}" class="w-8 h-8 object-cover rounded border border-slate-600 flex-shrink-0" alt="">
           <div class="min-w-0">
             <div class="font-medium text-xs truncate" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
             <div class="text-slate-400 text-[10px] truncate">${escapeHtml((p.text_content || '').substring(0, 40))}</div>
@@ -4089,7 +4138,7 @@
             const destName = linkedPage ? pageDisplayName(linkedPage) : '?';
             head.innerHTML = `
               ${linkedPage && linkedPage.image_path
-                ? `<img src="${linkedPage.image_path}" class="w-6 h-6 object-cover rounded border border-slate-600 flex-shrink-0">`
+                ? `<img src="${escapeHtml(linkedPage.image_path)}" class="w-6 h-6 object-cover rounded border border-slate-600 flex-shrink-0">`
                 : '<div class="w-6 h-6 bg-slate-700 rounded flex-shrink-0"></div>'}
               <div class="flex-1 text-[10px] min-w-0">
                 <div>Choice ${i + 1} → <span class="text-slate-200" title="${escapeHtml(destName)}">${escapeHtml(destName)}</span></div>
@@ -4189,7 +4238,7 @@
           const name = pageDisplayName(p, idx);
           card.title = name;
           card.innerHTML = `
-            ${p.image_path ? `<img src="${p.image_path}" class="w-6 h-6 object-cover rounded flex-shrink-0">` : '<div class="w-6 h-6 bg-slate-700 rounded flex-shrink-0"></div>'}
+            ${p.image_path ? `<img src="${escapeHtml(p.image_path)}" class="w-6 h-6 object-cover rounded flex-shrink-0">` : '<div class="w-6 h-6 bg-slate-700 rounded flex-shrink-0"></div>'}
             <div class="truncate flex-1 text-[10px]">${escapeHtml(name)}</div>
           `;
           card.ondragstart = (e) => {
