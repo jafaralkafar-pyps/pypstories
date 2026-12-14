@@ -527,6 +527,10 @@
         height: 14px;
       }
     }
+    .reader-image-stack { display: block; margin: 0; padding: 0; border: 0; line-height: 0; font-size: 0; background: transparent; }
+    .reader-image-stack > img { display: block; width: 100%; height: auto; margin: 0; padding: 0; border: 0; max-width: none; }
+    .reader-image-stack > img.is-loading { background: #0f172a; }
+    .reader-image-stack > img.is-loading[data-size-unknown="1"] { min-height: 200px; }
     #reader-end-sentinel {
       height: 1px;
       width: 100%;
@@ -957,9 +961,9 @@
       <!-- Story Content -->
       <div id="reader-scroll" class="p-4 sm:p-6 bg-slate-950" tabindex="0" role="region" aria-label="Story page">
         <div id="reader-content" class="max-w-4xl mx-auto px-1">
-          <div id="reader-image-container" class="mb-6 rounded-2xl overflow-hidden border border-slate-800 bg-slate-900">
-            <img id="reader-image" class="w-full h-auto block" style="display:none">
-            <div id="reader-image-placeholder" class="min-h-52 flex items-center justify-center text-slate-500 text-sm" style="min-height:200px">
+          <div id="reader-image-container" class="mb-6 rounded-2xl overflow-hidden border border-slate-800">
+            <div id="reader-image-stack" class="reader-image-stack"></div>
+            <div id="reader-image-placeholder" class="min-h-52 flex items-center justify-center text-slate-500 text-sm bg-slate-900" style="min-height:200px">
               No image for this page
             </div>
           </div>

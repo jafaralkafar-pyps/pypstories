@@ -29,6 +29,12 @@
   var currentHasImage = false;
   var listenersBound = false;
   var revealMode = '';
+  var provisionalReveal = false;
+  var shortReveal = false;
+  var sentinelReveal = false;
+  var sentinelSeenAt = 0;
+  var sentinelWaitTimer = null;
+  var sentinelWaitDone = false;
 
   function pageKey(comicId, pageId) {
     return String(comicId) + ':' + String(pageId);
@@ -74,10 +80,26 @@
     if (state.errorState) return 'reveal-immediate';
     if (state.revisited) return 'reveal-immediate';
     if (state.alreadyRevealed) return 'reveal-immediate';
+    if (state.provisional && state.grewPastShort && !state.focusInFooter) return 'hidden';
+    if (state.sentinelReveal && state.grewPastShort) return 'reveal-immediate';
+    if (state.heightUnknown && !state.sentinelSeen) return 'hidden';
+    if (state.reservedTall && state.timedOut && !state.sentinelSeen && !state.shortPage) return 'hidden';
     if (state.imagesSettled === false && !state.timedOut) return 'hidden';
+    if (state.shortPage && state.heightUnknown) return 'hidden';
+    if (state.shortPage && state.firstImageSettled === false && !state.timedOut) return 'hidden';
     if (state.shortPage) return 'reveal-immediate';
+    if (state.sentinelSeen && state.intersectingSettled === false && !state.sentinelWaitDone) return 'hidden';
     if (state.sentinelSeen) return 'reveal-animated';
     return 'hidden';
+  }
+
+  function shouldRememberReveal(state) {
+    state = state || {};
+    if (state.provisional && !state.allImagesSettled) return false;
+    if (state.provisional && state.allImagesSettled && state.shortPage) return true;
+    if (state.sentinelSeen || state.sentinelReveal) return true;
+    if (state.shortPage && state.allImagesSettled) return true;
+    return false;
   }
 
   function doc() {
@@ -140,12 +162,14 @@
     }, 30);
   }
 
-  function showFooter(mode) {
+  function showFooter(mode, remember) {
     var modal = byId('reader-modal');
     var footer = byId('reader-choices-footer');
     if (!modal || !footer) return;
     revealed = true;
     revealMode = mode || 'immediate';
+    provisionalReveal = remember === false;
+    if (remember === false) shortReveal = true;
     modal.classList.remove('reader-choices-awaiting');
     modal.classList.remove('reader-choices-animate');
     modal.classList.remove('reader-choices-fade');
@@ -155,7 +179,7 @@
     else if (revealMode === 'fade') modal.classList.add('reader-choices-fade');
     else modal.classList.add('reader-choices-instant');
     setInert(footer, false);
-    if (currentComicId != null && currentPageId != null) {
+    if (remember !== false && currentComicId != null && currentPageId != null) {
       markRevealed(currentComicId, currentPageId);
     }
     var raf = root.requestAnimationFrame || function (fn) { fn(); };
@@ -175,6 +199,8 @@
     if (!modal || !footer) return;
     revealed = false;
     revealMode = '';
+    provisionalReveal = false;
+    shortReveal = false;
     modal.classList.remove('reader-choices-shown');
     modal.classList.remove('reader-choices-animate');
     modal.classList.remove('reader-choices-fade');
@@ -216,6 +242,10 @@
       clearTimeout(settleTimer);
       settleTimer = null;
     }
+    if (sentinelWaitTimer) {
+      clearTimeout(sentinelWaitTimer);
+      sentinelWaitTimer = null;
+    }
     if (imageCleanup) {
       try { imageCleanup(); } catch (e) {}
       imageCleanup = null;
@@ -249,6 +279,118 @@
     return box.top < rootBox.bottom && box.bottom > rootBox.top;
   }
 
+  function stackImages() {
+    var stack = byId('reader-image-stack');
+    if (stack && stack.querySelectorAll) {
+      return Array.prototype.slice.call(stack.querySelectorAll('img'));
+    }
+    var single = byId('reader-image');
+    return single ? [single] : [];
+  }
+
+  function allImagesSettled() {
+    if (!currentHasImage) return true;
+    var imgs = stackImages();
+    if (!imgs.length) return true;
+    var i;
+    for (i = 0; i < imgs.length; i++) {
+      if (!imgs[i].complete) return false;
+    }
+    return true;
+  }
+
+  function firstImageSettled() {
+    if (!currentHasImage) return true;
+    var imgs = stackImages();
+    if (!imgs.length) return true;
+    return !!imgs[0].complete;
+  }
+
+  function heightsKnown() {
+    var imgs = stackImages();
+    var i;
+    for (i = 0; i < imgs.length; i++) {
+      var unknown = imgs[i].getAttribute && imgs[i].getAttribute('data-size-unknown') === '1';
+      if (unknown && !imgs[i].complete) return false;
+    }
+    return true;
+  }
+
+  function focusInChoicesFooter() {
+    var footer = byId('reader-choices-footer');
+    var active = doc() && doc().activeElement;
+    return !!(footer && active && footer.contains && footer.contains(active));
+  }
+
+  function intersectingImagesSettled() {
+    var scroll = byId('reader-scroll');
+    if (!scroll || !scroll.getBoundingClientRect) return allImagesSettled();
+    var rootBox = scroll.getBoundingClientRect();
+    var imgs = stackImages();
+    var i;
+    for (i = 0; i < imgs.length; i++) {
+      if (!imgs[i].getBoundingClientRect) {
+        if (!imgs[i].complete) return false;
+        continue;
+      }
+      var box = imgs[i].getBoundingClientRect();
+      var visible = box.bottom > rootBox.top && box.top < rootBox.bottom;
+      if (visible && !imgs[i].complete) return false;
+    }
+    return true;
+  }
+
+  function maybeRehide(token) {
+    if (token !== renderToken) return;
+    if (!revealed || sentinelReveal || currentRevisited || currentImmediate) return;
+    if (!provisionalReveal && !shortReveal) return;
+    if (focusInChoicesFooter()) return;
+    var scroll = byId('reader-scroll');
+    if (!scroll) return;
+    if (!isShortPage(scroll) && !sentinelIsVisible()) {
+      if (currentComicId != null && currentPageId != null) {
+        revealedPages.delete(pageKey(currentComicId, currentPageId));
+      }
+      hideFooter();
+      observeSentinel(token);
+    }
+  }
+
+  function tryRevealFromSentinel(token) {
+    if (token !== renderToken || revealed) return;
+    if (!heightsKnown()) return;
+    if (!sentinelSeenAt) sentinelSeenAt = Date.now();
+    var waited = Date.now() - sentinelSeenAt >= IMAGE_SETTLE_TIMEOUT_MS;
+    if (waited) sentinelWaitDone = true;
+    var settled = intersectingImagesSettled();
+    var decision = decideReveal({
+      observerSupported: true,
+      imagesSettled: true,
+      timedOut: timedOut,
+      shortPage: false,
+      sentinelSeen: true,
+      intersectingSettled: settled,
+      sentinelWaitDone: sentinelWaitDone || waited,
+      revisited: currentRevisited,
+      errorState: currentImmediate
+    });
+    if (decision === 'reveal-animated' || decision === 'reveal-immediate') {
+      sentinelReveal = true;
+      provisionalReveal = false;
+      shortReveal = false;
+      showFooter(decision === 'reveal-animated' ? 'animated' : 'fade', true);
+      return;
+    }
+    if (!sentinelWaitTimer) {
+      var left = Math.max(0, IMAGE_SETTLE_TIMEOUT_MS - (Date.now() - sentinelSeenAt));
+      sentinelWaitTimer = setTimeout(function () {
+        sentinelWaitTimer = null;
+        sentinelWaitDone = true;
+        tryRevealFromSentinel(token);
+      }, left);
+    }
+  }
+
   function observeSentinel(token) {
     var scroll = byId('reader-scroll');
     var sentinel = byId('reader-end-sentinel');
@@ -262,38 +404,39 @@
     }
     observer = new root.IntersectionObserver(function (entries) {
       if (token !== renderToken || revealed) return;
-      if (!imagesSettled && !timedOut) return;
       var entry = entries && entries[0];
       if (!entry || !entry.isIntersecting) return;
-      var decision = decideReveal({
-        observerSupported: true,
-        imagesSettled: imagesSettled,
-        timedOut: timedOut,
-        shortPage: false,
-        sentinelSeen: true,
-        revisited: currentRevisited,
-        errorState: currentImmediate
-      });
-      if (decision === 'reveal-animated') showFooter('animated');
-      else if (decision === 'reveal-immediate') showFooter('fade');
+      tryRevealFromSentinel(token);
     }, { root: scroll, threshold: 0 });
     observer.observe(sentinel);
-    if (sentinelIsVisible() && (imagesSettled || timedOut)) {
-      showFooter('animated');
-    }
+    if (sentinelIsVisible()) tryRevealFromSentinel(token);
   }
 
   function evaluate(token) {
-    if (token !== renderToken || revealed) return;
+    if (token !== renderToken) return;
+    if (revealed) {
+      maybeRehide(token);
+      return;
+    }
     var scroll = byId('reader-scroll');
+    var known = heightsKnown();
+    var firstReady = firstImageSettled() || timedOut;
     var short = isShortPage(scroll);
+    if (currentHasImage && !firstReady) return;
+    if (!known) {
+      observeSentinel(token);
+      return;
+    }
     var decision = decideReveal({
       observerSupported: typeof root.IntersectionObserver === 'function',
       errorState: currentImmediate,
       revisited: currentRevisited,
-      imagesSettled: imagesSettled,
+      imagesSettled: firstReady,
       timedOut: timedOut,
-      shortPage: short,
+      shortPage: short && known,
+      heightUnknown: !known,
+      reservedTall: !short,
+      firstImageSettled: firstImageSettled(),
       sentinelSeen: false
     });
     if (decision === 'visible') {
@@ -301,10 +444,19 @@
       return;
     }
     if (decision === 'reveal-immediate') {
-      showFooter('fade');
+      var remember = shouldRememberReveal({
+        provisional: !allImagesSettled(),
+        allImagesSettled: allImagesSettled(),
+        shortPage: true
+      });
+      showFooter('fade', remember);
+      shortReveal = true;
+      afterLayout(token, function () { maybeRehide(token); });
+      setTimeout(function () { maybeRehide(token); }, 60);
+      setTimeout(function () { maybeRehide(token); }, 240);
       return;
     }
-    if (decision === 'hidden' && (imagesSettled || timedOut) && !short) {
+    if (decision === 'hidden' && (firstReady || timedOut)) {
       observeSentinel(token);
     }
   }
@@ -329,9 +481,9 @@
       if (token !== renderToken) return;
       if (revealed) {
         padScrollForFooter();
+        maybeRehide(token);
         return;
       }
-      if (!imagesSettled && !timedOut) return;
       afterLayout(token, function () { evaluate(token); });
     });
     contentObserver.observe(content);
@@ -340,34 +492,37 @@
   }
 
   function waitForImage(token, done) {
-    var img = byId('reader-image');
-    if (!currentHasImage) {
+    var imgs = stackImages();
+    if (!currentHasImage || !imgs.length) {
       imagesSettled = true;
       done();
       return;
     }
-    if (imageIsSettled(img, true)) {
-      imagesSettled = true;
-      done();
-      return;
-    }
+    var listeners = [];
     function finish() {
       if (token !== renderToken) return;
-      imagesSettled = true;
+      if (firstImageSettled()) imagesSettled = true;
       done();
+      if (revealed) maybeRehide(token);
+      else afterLayout(token, function () { evaluate(token); });
+      if (sentinelSeenAt && !revealed) tryRevealFromSentinel(token);
     }
-    if (!img || !img.addEventListener) {
-      imagesSettled = true;
-      done();
-      return;
-    }
-    img.addEventListener('load', finish);
-    img.addEventListener('error', finish);
+    imgs.forEach(function (img) {
+      if (!img || !img.addEventListener) return;
+      img.addEventListener('load', finish);
+      img.addEventListener('error', finish);
+      listeners.push(img);
+    });
     imageCleanup = function () {
-      img.removeEventListener('load', finish);
-      img.removeEventListener('error', finish);
+      listeners.forEach(function (img) {
+        img.removeEventListener('load', finish);
+        img.removeEventListener('error', finish);
+      });
     };
-    if (imageIsSettled(img, true)) finish();
+    if (firstImageSettled()) {
+      imagesSettled = true;
+      done();
+    }
   }
 
   function onPageRendered(page, opts) {
@@ -379,11 +534,19 @@
       disconnectWatchers();
       currentComicId = opts.comicId != null ? opts.comicId : null;
       currentPageId = page && page.id != null ? page.id : null;
-      currentHasImage = !!(page && page.image_path);
+      var imageCount = 0;
+      if (page && Array.isArray(page.images)) imageCount = page.images.length;
+      else if (page && page.image_path) imageCount = 1;
+      currentHasImage = imageCount > 0;
       currentImmediate = !!opts.immediate;
       currentRevisited = !currentImmediate && wasRevealed(currentComicId, currentPageId);
       imagesSettled = false;
       timedOut = false;
+      provisionalReveal = false;
+      shortReveal = false;
+      sentinelReveal = false;
+      sentinelSeenAt = 0;
+      sentinelWaitDone = false;
 
       if (typeof root.IntersectionObserver !== 'function') {
         revealVisibleFallback();
@@ -406,7 +569,6 @@
       settleTimer = setTimeout(function () {
         if (token !== renderToken || revealed) return;
         timedOut = true;
-        imagesSettled = true;
         afterLayout(token, function () { evaluate(token); });
       }, IMAGE_SETTLE_TIMEOUT_MS);
 
@@ -565,14 +727,14 @@
       if (!readerOpen()) return;
       if (revealed) {
         padScrollForFooter();
+        maybeRehide(renderToken);
         return;
       }
-      if (!imagesSettled && !timedOut) return;
+      if (currentHasImage && !firstImageSettled() && !timedOut) return;
       var token = renderToken;
       afterLayout(token, function () {
         if (token !== renderToken || revealed) return;
-        if (isShortPage(byId('reader-scroll'))) showFooter('fade');
-        else evaluate(token);
+        evaluate(token);
       });
     }, RESIZE_SETTLE_MS);
   }
@@ -596,6 +758,7 @@
     FADE_MS: FADE_MS,
     LIVE_REGION_TEXT: LIVE_REGION_TEXT,
     decideReveal: decideReveal,
+    shouldRememberReveal: shouldRememberReveal,
     shouldAdjustScrollForReveal: shouldAdjustScrollForReveal,
     overlayAboveReader: overlayAboveReader,
     imageIsSettled: imageIsSettled,

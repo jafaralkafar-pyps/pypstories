@@ -190,6 +190,62 @@ function main() {
   assert.ok(appSrc.includes("backBtn.classList.contains('reader-back-reserved')"), 'focus returns when the hidden Step Back button still holds focus');
   assert.ok(appSrc.includes("backBtn.classList.add('reader-back-reserved')"), 'Step Back is reserved with visibility instead of display none');
 
+  assert.strictEqual(decide({
+    observerSupported: true,
+    imagesSettled: true,
+    timedOut: true,
+    shortPage: true,
+    heightUnknown: true,
+  }), 'hidden', 'unknown height plus timeout does not reveal');
+
+  assert.strictEqual(decide({
+    observerSupported: true,
+    imagesSettled: true,
+    timedOut: true,
+    shortPage: false,
+    reservedTall: true,
+    sentinelSeen: false,
+  }), 'hidden', 'tall reserved page plus timeout does not reveal');
+
+  assert.strictEqual(decide({
+    observerSupported: true,
+    imagesSettled: true,
+    shortPage: true,
+    heightUnknown: false,
+    firstImageSettled: true,
+  }), 'reveal-immediate', 'short known page reveals');
+
+  assert.strictEqual(decide({
+    observerSupported: true,
+    provisional: true,
+    grewPastShort: true,
+    focusInFooter: false,
+  }), 'hidden', 'provisional reveal hides again after growth');
+
+  assert.strictEqual(decide({
+    observerSupported: true,
+    sentinelReveal: true,
+    grewPastShort: true,
+    alreadyRevealed: false,
+  }), 'reveal-immediate', 'sentinel reveal stays shown after growth');
+
+  assert.strictEqual(api.shouldRememberReveal({
+    provisional: true,
+    allImagesSettled: false,
+    shortPage: true,
+  }), false, 'provisional reveal is not remembered');
+
+  assert.strictEqual(api.shouldRememberReveal({
+    provisional: false,
+    allImagesSettled: true,
+    shortPage: true,
+  }), true, 'settled short page is remembered');
+
+  assert.strictEqual(api.shouldRememberReveal({
+    sentinelReveal: true,
+    sentinelSeen: true,
+  }), true, 'sentinel reveal is remembered');
+
   assert.strictEqual(api.shouldAdjustScrollForReveal('animated'), true, 'slide reveal may keep the end above the footer');
   assert.strictEqual(api.shouldAdjustScrollForReveal('fade'), false, 'fade reveal must not scroll the page');
   assert.strictEqual(api.shouldAdjustScrollForReveal('immediate'), false, 'immediate reveal must not scroll the page');
