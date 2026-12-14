@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const uploadPaths = require('./upload-paths');
 
 const UPLOADS_DIR = path.join(__dirname, '..', 'uploads', 'comics');
 
@@ -49,9 +50,11 @@ class LocalStorage {
    * @param {string} key
    */
   async delete(key) {
-    if (!key) return;
-    const relativePath = key.replace(/^comics\//, '');
-    const fullPath = path.join(UPLOADS_DIR, relativePath);
+    if (!key || typeof key !== 'string' || !key.startsWith('comics/')) return;
+    const relativePath = key.slice('comics/'.length);
+    if (!relativePath || relativePath.includes('\0') || relativePath.includes('..')) return;
+    const fullPath = uploadPaths.resolveContainedFile(UPLOADS_DIR, path.join(UPLOADS_DIR, relativePath));
+    if (!fullPath) return;
     try {
       fs.unlinkSync(fullPath);
     } catch (err) {
