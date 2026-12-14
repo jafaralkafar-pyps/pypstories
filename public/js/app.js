@@ -2828,7 +2828,7 @@
       if (!editingComicId) return;
       const limits = await loadUploadLimits();
       const pageAccept = window.PypUploads ? window.PypUploads.acceptValue(limits) : 'image/jpeg,image/png,image/webp,image/gif';
-      const pageHint = window.PypUploads ? window.PypUploads.batchHint(limits) : 'JPEG, PNG, WebP or GIF · up to 25 images, 100 MB total per batch';
+      const pageHint = 'JPEG, PNG, WebP or GIF · up to ' + ((limits && limits.max_page_images) || 40) + ' images per page';
 
       // Create popup widget with MULTI file support for mass uploads
       const widget = document.createElement('div');
@@ -2879,7 +2879,7 @@
             </div>
             <div class="flex gap-3">
               <button type="button" id="cancel-page" class="flex-1 py-2 border border-slate-700 rounded-2xl text-sm">Cancel</button>
-              <button type="button" id="upload-page" class="flex-1 py-2 bg-blue-600 hover:bg-blue-500 rounded-2xl text-sm font-medium">Add Page(s)</button>
+              <button type="button" id="upload-page" class="flex-1 py-2 bg-blue-600 hover:bg-blue-500 rounded-2xl text-sm font-medium disabled:opacity-50">Add Page(s)</button>
             </div>
             <div class="text-[10px] text-center text-slate-500 mt-2">Tip: For large stories, upload in batches of ~10-20 images.</div>
           </div>
@@ -2977,6 +2977,7 @@
           if (useFilenamesRow) useFilenamesRow.style.display = '';
           if (multiHint) multiHint.classList.add('hidden');
           refreshSelectionWarnings();
+          applyModeLimits(true);
           return;
         }
 
@@ -3036,6 +3037,7 @@
           row.appendChild(rm);
           selectedList.appendChild(row);
         });
+        applyModeLimits(true);
       }
 
       function uploadMode() {
@@ -3082,28 +3084,56 @@
         }
       };
 
-      function applyModeLimits() {
-        if (uploadMode() !== 'each') {
-          setUploadMessage(pageMessage, '');
-          if (uploadBtn) uploadBtn.disabled = false;
-          updateSelectedUI();
-          return;
-        }
-        const checked = window.PypUploads
-          ? window.PypUploads.selectFiles([], selectedFiles, limits, { mode: 'each' })
-          : { accepted: selectedFiles, messages: [] };
-        if (checked.messages.length) {
-          setUploadMessage(pageMessage, 'Each image becomes its own page: up to 25 images and 100 MB per batch. Remove some or switch back.');
-          if (uploadBtn) uploadBtn.disabled = true;
-        } else {
-          setUploadMessage(pageMessage, '');
-          if (uploadBtn) uploadBtn.disabled = false;
-        }
-        updateSelectedUI();
+      const modeLimitMessage = 'Each image becomes its own page: up to 25 images and 100 MB per batch. Remove some or switch back.';
+      const hintEl = widget.querySelector('#page-upload-hint');
+
+      function setUploadEnabled(enabled) {
+        if (!uploadBtn) return;
+        uploadBtn.disabled = !enabled;
+        uploadBtn.classList.toggle('opacity-50', !enabled);
+        uploadBtn.classList.toggle('cursor-not-allowed', !enabled);
       }
 
-      if (modeOne) modeOne.addEventListener('change', applyModeLimits);
-      if (modeEach) modeEach.addEventListener('change', applyModeLimits);
+      function updateUploadHint() {
+        if (!hintEl) return;
+        const eachVisible = !!(modeEach && modeEach.checked && modeRow && !modeRow.classList.contains('hidden'));
+        if (eachVisible) {
+          hintEl.textContent = window.PypUploads
+            ? window.PypUploads.batchHint(limits)
+            : 'JPEG, PNG, WebP or GIF · up to 25 images, 100 MB total per batch';
+        } else {
+          hintEl.textContent = 'JPEG, PNG, WebP or GIF · up to ' + ((limits && limits.max_page_images) || 40) + ' images per page';
+        }
+      }
+
+      function applyModeLimits(keepMessage) {
+        updateUploadHint();
+        const modeRowHidden = !modeRow || modeRow.classList.contains('hidden');
+        const eachOverLimit = uploadMode() === 'each' && !modeRowHidden && selectedFiles.length > 0;
+        let blocked = false;
+        if (eachOverLimit) {
+          const checked = window.PypUploads
+            ? window.PypUploads.selectFiles([], selectedFiles, limits, { mode: 'each' })
+            : { accepted: selectedFiles, messages: [] };
+          blocked = checked.messages.length > 0 || checked.accepted.length !== selectedFiles.length;
+        }
+        if (blocked) {
+          setUploadMessage(pageMessage, modeLimitMessage);
+          setUploadEnabled(false);
+          return;
+        }
+        setUploadEnabled(true);
+        if (!keepMessage || (pageMessage && pageMessage.textContent === modeLimitMessage)) {
+          if (pageMessage && pageMessage.textContent === modeLimitMessage) setUploadMessage(pageMessage, '');
+          else if (!keepMessage && pageMessage && !pageMessage.classList.contains('hidden') && pageMessage.textContent === modeLimitMessage) {
+            setUploadMessage(pageMessage, '');
+          }
+        }
+        if (pageMessage && pageMessage.textContent === modeLimitMessage) setUploadMessage(pageMessage, '');
+      }
+
+      if (modeOne) modeOne.addEventListener('change', function () { updateSelectedUI(); });
+      if (modeEach) modeEach.addEventListener('change', function () { updateSelectedUI(); });
 
       cancelBtn.onclick = () => {
         selectedFiles.forEach(f => { /* urls auto GC */ });
@@ -3150,8 +3180,9 @@
 
         function resetUploadButton() {
           uploadBtn.textContent = 'Add Page(s)';
-          uploadBtn.disabled = false;
+          setUploadEnabled(true);
           cancelBtn.disabled = false;
+          applyModeLimits(true);
           if (progressWrap) progressWrap.classList.add('hidden');
           if (progressBar) progressBar.style.width = '0';
         }

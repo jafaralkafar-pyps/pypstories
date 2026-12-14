@@ -670,9 +670,17 @@ function cleanupUnreferenced(paths, comicId) {
   }
 }
 
-function choiceImageForComic(value, comicId) {
+function choiceImageForComic(value, comicId, pageId) {
   const parsed = uploadPaths.normalizeChoiceImageUrl(value, comicId);
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) {
+    const stored = pageId == null ? [] : db.prepare('SELECT choice_image FROM choices WHERE from_page_id = ?').all(pageId).map((row) => row.choice_image);
+    return uploadPaths.acceptLegacyChoiceImage(
+      value,
+      comicId,
+      stored,
+      path.join(__dirname, 'uploads', 'comics')
+    );
+  }
   if (!parsed.url) return { ok: true, url: null };
   const pageHit = db.prepare(`
     SELECT 1 FROM pages WHERE comic_id = ? AND image_path = ? LIMIT 1
@@ -2380,8 +2388,11 @@ app.get('/api/comics/:id/offline', requireAuth, async (req, res) => {
     res.set(result.headers);
     await offlineDownload.streamOfflineHtml(res, result.story, result.buyerName);
   } catch (err) {
-    console.error('Offline download failed', err && (err.code || err.name));
+    if (!(err && err.code === 'CLIENT_CLOSED')) {
+      console.error('Offline download failed', err && (err.code || err.name));
+    }
     if (!res.headersSent) res.status(500).json({ error: 'Could not build the offline copy' });
+    else res.destroy(err);
   }
 });
 
@@ -3435,7 +3446,7 @@ app.post('/api/pages/:pageId/set-choices', requireAuth, requireVerified, (req, r
     const target = db.prepare('SELECT comic_id FROM pages WHERE id = ?').get(ch.to_page_id);
     if (!target || Number(target.comic_id) !== Number(comicId)) continue;
 
-    const imageCheck = choiceImageForComic(ch.choice_image || ch.image || null, comicId);
+    const imageCheck = choiceImageForComic(ch.choice_image || ch.image || null, comicId, fromPageId);
     if (!imageCheck.ok) {
       return res.status(400).json({ error: imageCheck.error });
     }

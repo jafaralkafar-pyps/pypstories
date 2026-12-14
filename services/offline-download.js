@@ -163,42 +163,6 @@ async function locateComicImage(imagePath, uploadsRoot) {
   return { full: fileReal, mime, key: fileReal };
 }
 
-function createImageEmbedder(uploadsRoot, maxBytes) {
-  const limit = Number.isFinite(Number(maxBytes)) && Number(maxBytes) >= 0
-    ? Number(maxBytes)
-    : OFFLINE_IMAGE_BYTE_LIMIT;
-  const byKey = new Map();
-  const images = {};
-  let total = 0;
-  let nextId = 0;
-
-  async function embed(imagePath) {
-    const located = await locateComicImage(imagePath, uploadsRoot);
-    if (!located) return null;
-    if (byKey.has(located.key)) return byKey.get(located.key);
-    let buf;
-    try {
-      const stat = await fs.promises.stat(located.full);
-      if (!stat.isFile() || stat.size <= 0) return null;
-      if (total + stat.size > limit) throw imageTooLargeError(limit);
-      buf = await fs.promises.readFile(located.full);
-    } catch (err) {
-      if (err && err.status === 413) throw err;
-      return null;
-    }
-    if (!buf || !buf.length) return null;
-    if (total + buf.length > limit) throw imageTooLargeError(limit);
-    total += buf.length;
-    const id = String(nextId);
-    nextId += 1;
-    images[id] = 'data:' + located.mime + ';base64,' + buf.toString('base64');
-    byKey.set(located.key, id);
-    return id;
-  }
-
-  return { embed, images };
-}
-
 // Path depth, not the panel's upload order. Opening panel is 1; back and restart follow history.
 function readerPathLabel(visitedCount) {
   var n = Number(visitedCount);
@@ -515,8 +479,16 @@ function createResponseWriter(res) {
     });
   }
   if (res.on) res.on('close', markClosed);
+  function closeHandles() {
+    handles.forEach((handle) => {
+      try { handle.close && handle.close(); } catch (err) {}
+      try { handle.destroy && handle.destroy(); } catch (err) {}
+    });
+    handles.clear();
+  }
   return {
     closed() { return closed; },
+    closeHandles,
     track(handle) { handles.add(handle); return handle; },
     async write(chunk) {
       if (closed) {
@@ -576,6 +548,7 @@ async function streamFileBase64(filePath, writer) {
 
 async function streamOfflineHtml(res, story, buyerName) {
   const writer = createResponseWriter(res);
+  try {
   await writer.write(offlineHtmlHead(story, buyerName));
   await writer.write('{"id":' + JSON.stringify(story.id)
     + ',"title":' + safeJson(story.title || '')
@@ -602,6 +575,10 @@ async function streamOfflineHtml(res, story, buyerName) {
   await writer.write('},"pages":' + safeJson(story.pages || []) + '}');
   await writer.write('</script><script>' + READER_JS + '</script></body></html>');
   if (!writer.closed() && typeof res.end === 'function') res.end();
+  } catch (err) {
+    writer.closeHandles();
+    throw err;
+  }
 }
 
 function collectResponse() {

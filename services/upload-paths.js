@@ -49,6 +49,38 @@ function normalizeChoiceImageUrl(value, comicId) {
   return { ok: true, url: decoded };
 }
 
+function acceptLegacyChoiceImage(value, comicId, storedValues, uploadsComicsRoot) {
+  if (typeof value !== 'string' || !value) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  const stored = Array.isArray(storedValues) ? storedValues : [];
+  if (stored.indexOf(value) === -1) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  if (/[\0\\?#"']/.test(value) || value.includes('<') || value.includes('>') || value.includes('`')) {
+    return { ok: false, error: CHOICE_IMAGE_ERROR };
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  let decoded = value;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch (err) {
+    return { ok: false, error: CHOICE_IMAGE_ERROR };
+  }
+  if (/[\0\\?#"']/.test(decoded) || decoded.includes('..') || decoded.includes('<') || decoded.includes('>')) {
+    return { ok: false, error: CHOICE_IMAGE_ERROR };
+  }
+  const id = Number(comicId);
+  if (!Number.isInteger(id) || id < 0) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  const prefix = '/uploads/comics/' + id + '/';
+  if (decoded.indexOf(prefix) !== 0) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  const name = decoded.slice(prefix.length);
+  if (!name || name.indexOf('/') !== -1 || name.indexOf('\\') !== -1 || name === '.' || name === '..') {
+    return { ok: false, error: CHOICE_IMAGE_ERROR };
+  }
+  const folder = comicFolder(uploadsComicsRoot, id);
+  if (!folder) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  const resolved = resolveContainedFile(folder, path.join(folder, name));
+  if (!resolved) return { ok: false, error: CHOICE_IMAGE_ERROR };
+  return { ok: true, url: value };
+}
+
 function resolveContainedFile(rootDir, candidatePath) {
   if (!rootDir || !candidatePath) return null;
   const root = path.resolve(rootDir);
@@ -97,6 +129,7 @@ module.exports = {
   staysInside,
   decodeUrlPath,
   normalizeChoiceImageUrl,
+  acceptLegacyChoiceImage,
   resolveContainedFile,
   resolveComicUpload,
 };

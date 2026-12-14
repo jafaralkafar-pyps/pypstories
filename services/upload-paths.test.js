@@ -77,5 +77,71 @@ function testContainment() {
   console.log('PASS containment rejects siblings, other comics, and outside links');
 }
 
+function testLegacyChoiceImage() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pyp-legacy-choice-'));
+  const comics = path.join(root, 'uploads', 'comics');
+  const comic = path.join(comics, '4');
+  const other = path.join(comics, '9');
+  fs.mkdirSync(comic, { recursive: true });
+  fs.mkdirSync(other, { recursive: true });
+  const legacy = '/uploads/comics/4/my file (1).png';
+  fs.writeFileSync(path.join(comic, 'my file (1).png'), 'legacy');
+  fs.writeFileSync(path.join(other, 'other file.png'), 'other');
+  const stored = [legacy];
+  const accepted = uploadPaths.acceptLegacyChoiceImage(legacy, 4, stored, comics);
+  assert.strictEqual(accepted.ok, true);
+  assert.strictEqual(accepted.url, legacy);
+  assert.strictEqual(uploadPaths.normalizeChoiceImageUrl(legacy, 4).ok, false);
+
+  const rejected = [
+    '/uploads/comics/4/my file (1).png',
+    '/uploads/../uploads-evil/c.txt',
+    '/uploads/comics/4/../9/other file.png',
+    '/uploads/comics/4/%2e%2e%2fsecret.png',
+    '/uploads/comics/4/page\\name.png',
+    '/uploads/comics/4/page.png\0',
+    '/uploads/comics/9/other file.png',
+    'https://example.com/uploads/comics/4/my file (1).png',
+    'javascript:alert(1)',
+    '/uploads/comics/4/quote".png',
+    '/uploads/comics/4/not stored (2).png',
+  ];
+  fs.writeFileSync(path.join(comic, 'not stored (2).png'), 'other');
+  rejected.forEach((value) => {
+    const storedForCase = value === legacy ? [] : stored;
+    const result = uploadPaths.acceptLegacyChoiceImage(value, 4, storedForCase, comics);
+    assert.strictEqual(result.ok, false, value);
+  });
+  [
+    '/uploads/../uploads-evil/c.txt',
+    '/uploads/comics/4/%2e%2e%2fsecret.png',
+    '/uploads/comics/9/other file.png',
+    'javascript:alert(1)',
+    '/uploads/comics/4/quote".png',
+  ].forEach((value) => {
+    const result = uploadPaths.acceptLegacyChoiceImage(value, 4, [value], comics);
+    assert.strictEqual(result.ok, false, 'stored ' + value);
+  });
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pyp-legacy-outside-'));
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+  const linkName = 'link file.png';
+  const linkPath = path.join(comic, linkName);
+  let linked = false;
+  try {
+    fs.symlinkSync(path.join(outside, 'secret.txt'), linkPath, 'file');
+    linked = true;
+  } catch (err) {
+    linked = false;
+  }
+  if (linked) {
+    const linkUrl = '/uploads/comics/4/' + linkName;
+    assert.strictEqual(uploadPaths.acceptLegacyChoiceImage(linkUrl, 4, [linkUrl], comics).ok, false);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+  console.log('PASS legacy choice images stay exact and contained');
+}
+
 testUrlShape();
 testContainment();
+testLegacyChoiceImage();
